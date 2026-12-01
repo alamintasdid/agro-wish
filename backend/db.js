@@ -716,12 +716,45 @@ const poolProxy = {
 };
 
 /**
+ * Idempotently adds v2 columns on live MySQL databases without touching existing rows.
+ */
+async function ensureV2Schema(connection) {
+  const migrations = [
+    { table: 'users', column: 'dob', definition: 'DATE NULL' },
+    { table: 'users', column: 'status', definition: "VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'" },
+    { table: 'users', column: 'last_login', definition: 'TIMESTAMP NULL' },
+    { table: 'farmer_profiles', column: 'land_unit', definition: "VARCHAR(20) NOT NULL DEFAULT 'decimal'" },
+    { table: 'farmer_profiles', column: 'soil_ph', definition: 'DECIMAL(4,2) NULL' },
+    { table: 'farmer_profiles', column: 'irrigation_type', definition: 'VARCHAR(100) NULL' },
+    { table: 'farmer_profiles', column: 'equipment_inventory', definition: 'TEXT NULL' }
+  ];
+
+  for (const { table, column, definition } of migrations) {
+    try {
+      const [cols] = await connection.query(
+        `SELECT COLUMN_NAME
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+        [table, column]
+      );
+      if (cols.length === 0) {
+        await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
+        console.log(`[Database Migration] Added missing column ${table}.${column}`);
+      }
+    } catch (migErr) {
+      console.warn(`[Database Migration Warning] Could not verify/add ${table}.${column}:`, migErr.message);
+    }
+  }
+}
+
+/**
  * Automatically tests connection on server boot and logs status
  */
 async function testConnection() {
   try {
     const connection = await realPool.getConnection();
     const [rows] = await connection.query('SELECT 1 + 1 AS health');
+    await ensureV2Schema(connection);
     connection.release();
     isMysqlOnline = true;
     console.log(`[Database] Connected successfully to MySQL database "${process.env.DB_NAME || 'agrowish_db'}" at ${process.env.DB_HOST || 'localhost'}.`);
