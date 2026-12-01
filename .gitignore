@@ -2,3 +2,4 @@ node_module.venv/
 __pycache__/
 *.pyc
 .envs
+node_modules
