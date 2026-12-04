@@ -24,6 +24,8 @@ const adminRoutes = require('./routes/admin');
 const landsRoutes = require('./routes/lands');
 
 // Load environment configuration from .env
+// Secrets (e.g. GEMINI_API_KEY) live in git-ignored .env.local; loaded first, .env provides defaults
+dotenv.config({ path: path.join(__dirname, '.env.local') });
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();

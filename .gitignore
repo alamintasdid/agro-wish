@@ -1,5 +1,10 @@
-node_module.venv/
+.venv/
 __pycache__/
 *.pyc
 .envs
+.env.local
+backend/.env.local
 node_modules
+
+.env
+backend/.env
