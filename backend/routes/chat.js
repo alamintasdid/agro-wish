@@ -72,46 +72,105 @@ async function retrieveKnowledgeDocuments(queryText) {
   }
 }
 
+// Cache endpoints that return 403/404 during this process to avoid repeated failing calls
+const unavailableEndpoints = new Set();
+
+function isAgriculturalOrBanglaQuery(text) {
+  const s = String(text || '');
+  if (/[\u0980-\u09FF]/.test(s)) return true;
+  return /\b(crop|rice|paddy|potato|wheat|maize|corn|mustard|jute|lentil|tomato|brinjal|eggplant|chili|onion|garlic|vegetable|soil|fertilizer|urea|compost|pest|disease|blight|seed|farm|farming|agriculture|agro|irrigation|water|harvest|yield|pond|fish|poultry|duck|cattle|cow|livestock|mushroom|season|rabi|kharif)\b/i.test(s);
+}
+
+function normalizeBanglaGreeting(text) {
+  return String(text || '')
+    .replace(/^নমস্কার\s*[!।,]?\s*/u, 'আসসালামু আলাইকুম! ')
+    .replace(/নমস্কার[!।]?/gu, 'আসসালামু আলাইকুম');
+}
+
 /**
  * Attempts grounded Bangla synthesis via configured LLM (Gemini or OpenAI)
- * Returns null on missing key or network/API failure to trigger FR-28 fallback
+ * Returns null on missing key, non-agricultural query, or network/API failure to trigger FR-28/FR-35 fallback
  */
-async function generateGroundedLlmResponse(question, matchedDocs, farmProfile) {
+async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfile = null) {
   const geminiKey = process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim();
   const openaiKey = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim();
   if (!geminiKey && !openaiKey) return null;
 
-  const contextBlock = matchedDocs
-    .map((d, i) => `[নথি ${i + 1}] শিরোনাম: ${d.title}\nউৎস: ${d.source}\nবিবরণ: ${d.content}`)
-    .join('\n\n');
+  const hasDocs = Array.isArray(matchedDocs) && matchedDocs.length > 0;
+  const contextBlock = hasDocs
+    ? matchedDocs
+        .map((d, i) => `[নথি ${i + 1}] শিরোনাম: ${d.title}\nউৎস: ${d.source}\nবিবরণ: ${d.content}`)
+        .join('\n\n')
+    : 'সরাসরি মিল থাকা কোনো নথি পাওয়া যায়নি।';
 
   const profileLine = farmProfile
     ? `কৃষকের খামার তথ্য: জেলা ${farmProfile.district || 'অনির্দিষ্ট'}, জমি ${farmProfile.land_size || 0} শতক, মাটি ${farmProfile.soil_type || 'দোআঁশ'}, মৌসুম ${farmProfile.season || 'রবি'}।`
     : '';
 
-  const systemPrompt = `আপনি "agroWish" কৃষি সহায়ক এআই। শুধুমাত্র নিচে প্রদত্ত যাচাইকৃত কৃষি তথ্যভাণ্ডারের তথ্যের ভিত্তিতে সহজ, স্পষ্ট ও বিনয়ী বাংলায় উত্তর দিন। উত্তর শেষে প্রদত্ত উৎস (তথ্যসূত্র) উল্লেখ করুন। তথ্যভাণ্ডারের বাইরে কোনো কাল্পনিক পরামর্শ দেবেন না।`;
+  const systemPrompt =
+    'আপনি "agroWish" কৃষি সহায়ক এআই। সম্ভাষণ জানানোর সময় সর্বদা "আসসালামু আলাইকুম" ব্যবহার করুন (কখনোই "নমস্কার" বা "নমস্কার!" ব্যবহার করবেন না), এবং সহজ, স্পষ্ট ও বিনয়ী বাংলায় উত্তর দিন।\n' +
+    '১. নিচে প্রদত্ত যাচাইকৃত কৃষি তথ্যভাণ্ডারের (তথ্যভাণ্ডার) তথ্য প্রাসঙ্গিক হলে অগ্রাধিকার দিয়ে ব্যবহার করুন এবং উত্তর শেষে প্রদত্ত উৎস উল্লেখ করুন।\n' +
+    '২. যদি প্রশ্নটি বাংলাদেশের কৃষি, ফসল, সবজি, পোকামাকড়, রোগবালাই, মাটি, সার, সেচ, মাছ/পোল্ট্রি/গবাদিপশু পালন কিংবা agroWish কীভাবে সাহায্য করতে পারে সে সংক্রান্ত হয় কিন্তু তথ্যভাণ্ডারে সরাসরি না থাকে, তবে বাংলাদেশ কৃষি সম্প্রসারণ অধিদপ্তর (DAE), BARI ও BRRI-এর প্রচলিত বৈজ্ঞানিক ও সমন্বিত বালাই ব্যবস্থাপনা (IPM) অনুসারে সঠিক ও নিরাপদ পরামর্শ দিন, রাসায়নিক বালাইনাশকের নির্দিষ্ট মাত্রার ক্ষেত্রে স্থানীয় উপজেলা কৃষি কর্মকর্তার পরামর্শ নিতে বলুন এবং শেষে "তথ্যসূত্র: বাংলাদেশ কৃষি সম্প্রসারণ নির্দেশিকা (DAE/BARI মানদণ্ড)" উল্লেখ করুন।\n' +
+    '৩. যদি প্রশ্নটি কৃষি বা খামার ব্যবস্থাপনার সাথে সম্পূর্ণ সম্পর্কহীন হয় (যেমন: খেলাধুলা, রাজনীতি, প্রোগ্রামিং, সিনেমা), তবে শুধুমাত্র NON_AGRI_QUERY লিখুন।';
   const userPrompt = `${profileLine}\n\nতথ্যভাণ্ডার:\n${contextBlock}\n\nকৃষকের প্রশ্ন: ${question}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), 25000);
 
   try {
     if (geminiKey) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 600 }
-        })
-      });
-      if (resp.ok) {
-        const json = await resp.json();
-        const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text && text.trim()) return text.trim();
+      // AQ.* keys are Vertex AI express-mode keys (aiplatform.googleapis.com);
+      // AIza* keys use the Generative Language API. Generative Language is also kept as fallback.
+      const isVertexKey = geminiKey.startsWith('AQ.');
+      const encodedKey = encodeURIComponent(geminiKey);
+      const endpoints = [];
+      if (isVertexKey) {
+        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+        endpoints.push({
+          label: `vertex:${vertexModel}`,
+          url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`
+        });
+      }
+      const glModels = [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean);
+      for (const model of [...new Set(glModels)]) {
+        endpoints.push({
+          label: `generativelanguage:${model}`,
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`
+        });
+      }
+
+      for (const { label, url } of endpoints) {
+        if (unavailableEndpoints.has(label)) continue;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig: { temperature: 0.2, maxOutputTokens: 800 }
+            })
+          });
+          if (resp.ok) {
+            const json = await resp.json();
+            const parts = json?.candidates?.[0]?.content?.parts || [];
+            const text = parts.map((p) => p.text || '').join('').trim();
+            if (text) {
+              if (text.includes('NON_AGRI_QUERY')) return null;
+              return normalizeBanglaGreeting(text);
+            }
+            break;
+          }
+          const errBody = await resp.text();
+          console.error('[Gemini API Error]', label, resp.status, errBody.replace(geminiKey, '***'));
+          if (resp.status === 403 || resp.status === 404) {
+            unavailableEndpoints.add(label);
+            break;
+          }
+          if (resp.status !== 503 && resp.status !== 429) break;
+          await new Promise((r) => setTimeout(r, 1200));
+        }
       }
     }
 
@@ -136,7 +195,10 @@ async function generateGroundedLlmResponse(question, matchedDocs, farmProfile) {
       if (resp.ok) {
         const json = await resp.json();
         const text = json?.choices?.[0]?.message?.content;
-        if (text && text.trim()) return text.trim();
+        if (text && text.trim()) {
+          if (text.includes('NON_AGRI_QUERY')) return null;
+          return normalizeBanglaGreeting(text.trim());
+        }
       }
     }
   } catch (err) {
@@ -302,12 +364,24 @@ router.post('/message', async (req, res) => {
         }
       }
     } else {
-      // FR-35: No match safe fallback
-      isFallback = true;
-      replyText =
-        'তথ্য পাওয়া যায়নি, উপজেলা কৃষি কর্মকর্তার পরামর্শ নিন।\n\n' +
-        'দুঃখিত, আপনার প্রশ্নটির সাথে সরাসরি সামঞ্জস্যপূর্ণ তথ্য আমাদের যাচাইকৃত কৃষি তথ্যভাণ্ডারে খুঁজে পাওয়া যায়নি। ' +
-        'সঠিক রোগ নির্ণয় ও ফসল ব্যবস্থাপনার জন্য অনুগ্রহ করে আপনার স্থানীয় উপজেলা কৃষি অফিস (DAE) অথবা নিকটস্থ উপ-সহকারী কৃষি কর্মকর্তার পরামর্শ নিন।';
+      const llmReply = isAgriculturalOrBanglaQuery(cleanMessage)
+        ? await generateGroundedLlmResponse(cleanMessage, [], farmProfile)
+        : null;
+
+      if (llmReply) {
+        replyText = llmReply;
+        usedLlm = true;
+        isFallback = false;
+        sourceTitle = 'সমন্বিত কৃষি পরামর্শ (DAE / BARI মানদণ্ড)';
+        sourceOrg = 'agroWish AI (উপজেলা কৃষি কর্মকর্তার পরামর্শে যাচাইযোগ্য)';
+      } else {
+        // FR-35: No match safe fallback
+        isFallback = true;
+        replyText =
+          'তথ্য পাওয়া যায়নি, উপজেলা কৃষি কর্মকর্তার পরামর্শ নিন।\n\n' +
+          'দুঃখিত, আপনার প্রশ্নটির সাথে সরাসরি সামঞ্জস্যপূর্ণ তথ্য আমাদের যাচাইকৃত কৃষি তথ্যভাণ্ডারে খুঁজে পাওয়া যায়নি। ' +
+          'সঠিক রোগ নির্ণয় ও ফসল ব্যবস্থাপনার জন্য অনুগ্রহ করে আপনার স্থানীয় উপজেলা কৃষি অফিস (DAE) অথবা নিকটস্থ উপ-সহকারী কৃষি কর্মকর্তার পরামর্শ নিন।';
+      }
     }
 
     const [botMsgInsert] = await pool.execute(
