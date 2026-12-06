@@ -12,6 +12,8 @@ CREATE DATABASE IF NOT EXISTS `agrowish_db`
 
 USE `agrowish_db`;
 
+SET NAMES utf8mb4;
+
 -- Drop existing tables in reverse dependency order if re-initializing
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `audit_logs`;

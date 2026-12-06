@@ -44,10 +44,10 @@ function isNonNegativeNumber(val) {
 }
 
 /**
- * POST /api/profile
+ * POST /api/profile (and PUT /api/profile)
  * FR-03, FR-04, FR-05, FR-06, FR-07: Save or update farmer farm conditions & resource inventory
  */
-router.post('/', async (req, res) => {
+async function upsertFarmProfile(req, res) {
   try {
     const userId = req.user.id || req.user.user_id;
 
@@ -189,8 +189,8 @@ router.post('/', async (req, res) => {
              has_pond = ?, pond_size = ?, existing_resources = ?
          WHERE user_id = ?`,
         [
-          district.trim(),
-          upazila.trim(),
+          district.trim().slice(0, 50),
+          upazila.trim().slice(0, 50),
           cleanLandSize,
           soil_type.trim(),
           water_availability.trim(),
@@ -212,8 +212,8 @@ router.post('/', async (req, res) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           userId,
-          district.trim(),
-          upazila.trim(),
+          district.trim().slice(0, 50),
+          upazila.trim().slice(0, 50),
           cleanLandSize,
           soil_type.trim(),
           water_availability.trim(),
@@ -249,22 +249,36 @@ router.post('/', async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'আপনার খামারের তথ্য সফলভাবে সংরক্ষিত হয়েছে!',
+      isComplete: true,
       profile: {
         ...savedProfile,
+        land_size: savedProfile.land_size !== null ? parseFloat(savedProfile.land_size) : 0,
+        budget: savedProfile.budget !== null ? parseFloat(savedProfile.budget) : 0,
+        pond_size: savedProfile.pond_size !== null ? parseFloat(savedProfile.pond_size) : 0,
         has_pond: Boolean(savedProfile.has_pond),
         existing_resources: parsedResources
       }
     });
 
   } catch (error) {
-    console.error('[POST /api/profile Error]', error);
+    console.error('[POST/PUT /api/profile Error]', {
+      message: error.message,
+      code: error.code,
+      errno: error.errno,
+      sqlState: error.sqlState,
+      sqlMessage: error.sqlMessage,
+      stack: error.stack
+    });
     return res.status(500).json({
       success: false,
       message: 'খামারের তথ্য সংরক্ষণ করতে সার্ভারে সমস্যা হয়েছে। দয়া করে আবার চেষ্টা করুন।',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
-});
+}
+
+router.post('/', upsertFarmProfile);
+router.put('/', upsertFarmProfile);
 
 /**
  * GET /api/profile/me

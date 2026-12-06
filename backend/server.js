@@ -13,6 +13,7 @@ const dotenv = require('dotenv');
 const path = require('path');
 const { testConnection } = require('./db');
 const authRoutes = require('./routes/auth');
+const userRoutes = require('./routes/user');
 const profileRoutes = require('./routes/profile');
 const recommendationsRoutes = require('./routes/recommendations');
 const cropsRoutes = require('./routes/crops');
@@ -28,7 +29,12 @@ const PORT = process.env.PORT || 5000;
 
 // Enable CORS for frontend client
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:3000'],
+  origin: (origin, callback) => {
+    if (!origin || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
@@ -58,7 +64,7 @@ app.get('/api/health', (req, res) => {
       { id: 'M2', lead: 'Most Tasnim Jahan Rifa (241-35-116)', role: 'Backend & Data Lead', features: 'Authentication & Database Schema' },
       { id: 'M3', lead: 'Tasdid Al Amin (241-35-108)', role: 'Frontend & Usability Lead', features: 'Farm Profile Form & Bangla UI' }
     ],
-    endpoints: ['/api/auth', '/api/profile', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
+    endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
     port: PORT,
     timestamp: new Date().toISOString()
   });
@@ -66,6 +72,7 @@ app.get('/api/health', (req, res) => {
 
 // Mount Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/user', userRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/resources', resourcesRoutes);
 app.use('/api/recommendations', recommendationsRoutes);
@@ -110,7 +117,7 @@ app.use((err, req, res, next) => {
 });
 
 // Start Express Server on PORT 5000 and test DB connection pool
-app.listen(PORT, async () => {
+const server = app.listen(PORT, async () => {
   console.log('================================================================');
   console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
   console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
@@ -118,4 +125,13 @@ app.listen(PORT, async () => {
   
   // Test database connection automatically on boot
   await testConnection();
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
+    process.exit(1);
+  }
+  console.error('[Server Error]', err);
+  process.exit(1);
 });

@@ -24,10 +24,12 @@ import {
   AlertTriangle,
   Boxes,
   History,
-  MessageSquare
+  MessageSquare,
+  UserCircle
 } from 'lucide-react';
 import AuthModal from './components/AuthModal';
 import FarmProfileForm from './components/FarmProfileForm';
+import PersonalProfile from './components/PersonalProfile';
 import ResourceManager from './components/ResourceManager';
 import RecommendationList from './components/RecommendationList';
 import RecommendationHistory from './components/RecommendationHistory';
@@ -98,6 +100,7 @@ export default function App() {
   useEffect(() => {
     const titles = {
       profileForm: 'খামারের তথ্য | agroWish',
+      personalProfile: 'আমার প্রোফাইল | agroWish',
       resources: 'সম্পদ ও লক্ষ্য | agroWish',
       recommendations: 'ফসল ও সমন্বিত সুপারিশ | agroWish',
       history: 'পূর্ববর্তী সুপারিশ | agroWish',
@@ -155,15 +158,21 @@ export default function App() {
   const handleProfileSaved = (updatedProfile, complete) => {
     setProfileSummary(updatedProfile);
     setIsProfileComplete(complete);
-    if (complete) {
-      setActiveTab('recommendations');
-    }
+  };
+
+  const handleUserUpdated = (updatedUser) => {
+    setUser((prev) => {
+      const merged = { ...(prev || {}), ...updatedUser };
+      localStorage.setItem('agrowish_user', JSON.stringify(merged));
+      return merged;
+    });
   };
 
   const displayName = user ? (user.full_name || user.name || 'সম্মানিত কৃষক') : '';
 
   const navItems = [
     { id: 'profileForm', label: 'খামারের তথ্য', icon: Layers },
+    { id: 'personalProfile', label: 'আমার প্রোফাইল', icon: UserCircle },
     { id: 'resources', label: 'সম্পদ ও লক্ষ্য', icon: Boxes },
     { id: 'recommendations', label: 'সুপারিশ ও তুলনা', icon: TrendingUp },
     { id: 'history', label: 'পূর্ববর্তী সুপারিশ', icon: History },
@@ -207,7 +216,12 @@ export default function App() {
             <div className="flex items-center gap-3">
               {user ? (
                 <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2.5 bg-slate-100/90 py-1.5 px-3 rounded-2xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('personalProfile')}
+                    title="আমার প্রোফাইল দেখুন"
+                    className="flex items-center gap-2.5 bg-slate-100/90 hover:bg-emerald-50 py-1.5 px-3 rounded-2xl border border-slate-200 hover:border-emerald-300 transition-colors cursor-pointer"
+                  >
                     <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs uppercase shadow-sm">
                       {displayName.charAt(0)}
                     </div>
@@ -221,7 +235,7 @@ export default function App() {
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   <button
                     type="button"
@@ -267,10 +281,12 @@ export default function App() {
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-lg border border-white/10">
-                    <Mail className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                    <span>{user.email}</span>
-                  </div>
+                  {user.email && (
+                    <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-lg border border-white/10">
+                      <Mail className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                      <span>{user.email}</span>
+                    </div>
+                  )}
                   {user.phone && (
                     <div className="flex items-center gap-1.5 bg-black/20 px-3 py-1.5 rounded-lg border border-white/10">
                       <Phone className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
@@ -358,7 +374,14 @@ export default function App() {
 
             {/* View Content */}
             {activeTab === 'profileForm' && (
-              <FarmProfileForm onProfileSaved={handleProfileSaved} />
+              <FarmProfileForm
+                onProfileSaved={handleProfileSaved}
+                onViewRecommendations={() => setActiveTab('recommendations')}
+              />
+            )}
+
+            {activeTab === 'personalProfile' && (
+              <PersonalProfile onUserUpdated={handleUserUpdated} />
             )}
 
             {activeTab === 'resources' && (
