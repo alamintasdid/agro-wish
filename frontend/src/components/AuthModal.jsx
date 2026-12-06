@@ -32,9 +32,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Form State
   const [formData, setFormData] = useState({
     full_name: '',
+    identifier: '',
     email: '',
     phone: '',
     dob: '',
@@ -43,6 +43,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
     identifier: '' // can be phone or email for login
   });
 
+  const [touched, setTouched] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
 
   useEffect(() => {
@@ -218,6 +219,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
                   <div className="relative">
                     <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
+                      id="reg-full-name"
                       type="text"
                       name="full_name"
                       required
@@ -313,6 +315,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
+                  id={isLogin ? 'login-password' : 'reg-password'}
                   type={showPassword ? 'text' : 'password'}
                   name="password"
                   required
@@ -340,6 +343,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
                 <div className="relative">
                   <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                   <input
+                    id="reg-confirm-password"
                     type={showPassword ? 'text' : 'password'}
                     name="confirmPassword"
                     required

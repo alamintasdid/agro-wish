@@ -49,7 +49,7 @@ function getLandConversions(decimals) {
  * POST /api/profile
  * Save or update farmer farm conditions & resource inventory
  */
-router.post('/', async (req, res) => {
+async function upsertFarmProfile(req, res) {
   try {
     const userId = req.user.id || req.user.user_id;
 
@@ -337,6 +337,7 @@ router.post('/', async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'আপনার খামারের তথ্য সফলভাবে সংরক্ষিত হয়েছে!',
+      isComplete: true,
       profile: {
         ...savedProfile,
         land_size: parseFloat(savedProfile.land_size),
@@ -348,14 +349,24 @@ router.post('/', async (req, res) => {
     });
 
   } catch (error) {
-    console.error('[POST /api/profile Error]', error);
+    console.error('[POST/PUT /api/profile Error]', {
+      message: error.message,
+      code: error.code,
+      errno: error.errno,
+      sqlState: error.sqlState,
+      sqlMessage: error.sqlMessage,
+      stack: error.stack
+    });
     return res.status(500).json({
       success: false,
       message: 'খামারের তথ্য সংরক্ষণ করতে সার্ভারে সমস্যা হয়েছে। দয়া করে আবার চেষ্টা করুন।',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
-});
+}
+
+router.post('/', upsertFarmProfile);
+router.put('/', upsertFarmProfile);
 
 /**
  * GET /api/profile/me

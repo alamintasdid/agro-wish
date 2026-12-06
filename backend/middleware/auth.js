@@ -59,7 +59,8 @@ function authenticateToken(req, res, next) {
       user_id: userId,
       name: userName,
       full_name: userName,
-      email: decoded.email,
+      email: decoded.email || null,
+      phone: decoded.phone || null,
       role: decoded.role || 'FARMER'
     };
 

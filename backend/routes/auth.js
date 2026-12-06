@@ -211,7 +211,7 @@ router.post('/register', authLimiter, async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: 'ব্যবহারকারী সফলভাবে নিবন্ধিত হয়েছে। (User registered successfully)',
+      message: 'ব্যবহারকারী সফলভাবে নিবন্ধিত হয়েছে।',
       token,
       user: {
         id: userData.id,
@@ -223,7 +223,17 @@ router.post('/register', authLimiter, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('[Register API Error]', error);
+    console.error('[Register API Error]', {
+      message: error.message,
+      code: error.code,
+      sqlMessage: error.sqlMessage
+    });
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        success: false,
+        message: 'এই ইমেইল অথবা মোবাইল নম্বরটি ইতিমধ্যে ব্যবহৃত হয়েছে।'
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'সার্ভারে অভ্যন্তরীণ ত্রুটি দেখা দিয়েছে। দয়া করে আবার চেষ্টা করুন।',
@@ -315,15 +325,24 @@ router.post('/login', authLimiter, async (req, res) => {
       token,
       user: {
         id: user.user_id,
+        user_id: user.user_id,
         full_name: user.full_name,
         name: user.full_name,
-        email: user.email,
-        phone: user.phone,
+        email: user.email || null,
+        phone: user.phone || null,
+        registered_with: registeredWith,
+        locked_fields: getLockedFields(registeredWith),
+        blood_group: user.blood_group || null,
+        nationality: user.nationality || null,
         role: user.role
       }
     });
   } catch (error) {
-    console.error('[Login API Error]', error);
+    console.error('[Login API Error]', {
+      message: error.message,
+      code: error.code,
+      sqlMessage: error.sqlMessage
+    });
     return res.status(500).json({
       success: false,
       message: 'সার্ভারে অভ্যন্তরীণ ত্রুটি দেখা দিয়েছে। দয়া করে আবার চেষ্টা করুন।',
@@ -452,7 +471,8 @@ router.get('/me', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id || req.user.user_id;
     const [rows] = await pool.execute(
-      `SELECT u.user_id, u.full_name, u.email, u.phone, u.role, u.created_at,
+      `SELECT u.user_id, u.full_name, u.email, u.phone, u.registered_with, u.role,
+              u.blood_group, u.nationality, u.created_at, u.updated_at AS user_updated_at,
               fp.profile_id, fp.district, fp.upazila, fp.land_size, fp.soil_type,
               fp.water_availability, fp.season, fp.budget, fp.has_pond, fp.pond_size,
               fp.existing_resources
@@ -466,11 +486,12 @@ router.get('/me', authenticateToken, async (req, res) => {
     if (rows.length === 0) {
       return res.status(404).json({
         success: false,
-        message: 'ব্যবহারকারীর তথ্য খুঁজে পাওয়া যায়নি। (User not found)'
+        message: 'ব্যবহারকারীর তথ্য খুঁজে পাওয়া যায়নি।'
       });
     }
 
     const userData = rows[0];
+    const registeredWith = userData.registered_with || (userData.email ? 'email' : 'phone');
 
     let parsedResources = [];
     if (userData.existing_resources) {
@@ -490,27 +511,39 @@ router.get('/me', authenticateToken, async (req, res) => {
         user_id: userData.user_id,
         full_name: userData.full_name,
         name: userData.full_name,
-        email: userData.email,
-        phone: userData.phone,
+        email: userData.email || null,
+        phone: userData.phone || null,
+        registered_with: registeredWith,
+        locked_fields: getLockedFields(registeredWith),
+        blood_group: userData.blood_group || null,
+        nationality: userData.nationality || null,
         role: userData.role,
         created_at: userData.created_at,
+        updated_at: userData.user_updated_at,
         profile: {
           profile_id: userData.profile_id,
           district: userData.district,
           upazila: userData.upazila,
-          land_size: userData.land_size ? parseFloat(userData.land_size) : null,
+          land_size: userData.land_size !== null ? parseFloat(userData.land_size) : null,
           soil_type: userData.soil_type,
           water_availability: userData.water_availability,
           season: userData.season,
-          budget: userData.budget ? parseFloat(userData.budget) : 0,
+          budget: userData.budget !== null ? parseFloat(userData.budget) : 0,
+          farming_goal: userData.farming_goal || 'সুষম মুনাফা ও খাদ্য নিরাপত্তা',
+          risk_preference: userData.risk_preference || 'MEDIUM',
           has_pond: Boolean(userData.has_pond),
-          pond_size: userData.pond_size ? parseFloat(userData.pond_size) : 0,
-          existing_resources: parsedResources
+          pond_size: userData.pond_size !== null ? parseFloat(userData.pond_size) : 0,
+          existing_resources: parsedResources,
+          updated_at: userData.profile_updated_at
         }
       }
     });
   } catch (error) {
-    console.error('[Me API Error]', error);
+    console.error('[Me API Error]', {
+      message: error.message,
+      code: error.code,
+      sqlMessage: error.sqlMessage
+    });
     return res.status(500).json({
       success: false,
       message: 'প্রোফাইল তথ্য লোড করতে সমস্যা হয়েছে।',
@@ -525,7 +558,7 @@ router.get('/me', authenticateToken, async (req, res) => {
 router.post('/logout', authenticateToken, (req, res) => {
   return res.status(200).json({
     success: true,
-    message: 'সফলভাবে লগআউট সম্পন্ন হয়েছে। (Logged out successfully)'
+    message: 'সফলভাবে লগআউট সম্পন্ন হয়েছে।'
   });
 });
 
