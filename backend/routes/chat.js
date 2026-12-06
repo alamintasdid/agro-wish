@@ -75,10 +75,13 @@ async function retrieveKnowledgeDocuments(queryText) {
 // Cache endpoints that return 403/404 during this process to avoid repeated failing calls
 const unavailableEndpoints = new Set();
 
-function isAgriculturalOrBanglaQuery(text) {
-  const s = String(text || '');
-  if (/[\u0980-\u09FF]/.test(s)) return true;
-  return /\b(crop|rice|paddy|potato|wheat|maize|corn|mustard|jute|lentil|tomato|brinjal|eggplant|chili|onion|garlic|vegetable|soil|fertilizer|urea|compost|pest|disease|blight|seed|farm|farming|agriculture|agro|irrigation|water|harvest|yield|pond|fish|poultry|duck|cattle|cow|livestock|mushroom|season|rabi|kharif)\b/i.test(s);
+function isEligibleForLlm(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (!/[\u0980-\u09FFa-zA-Z]/.test(s)) return false;
+  if (/^unmatched_[a-z0-9_]+$/i.test(s)) return false;
+  if (/^(?=.*\d)[a-z0-9]+(?:_[a-z0-9]+){2,}$/i.test(s)) return false;
+  return true;
 }
 
 function normalizeBanglaGreeting(text) {
@@ -88,7 +91,7 @@ function normalizeBanglaGreeting(text) {
 }
 
 /**
- * Attempts grounded Bangla synthesis via configured LLM (Gemini or OpenAI)
+ * Attempts grounded synthesis via configured LLM (Gemini or OpenAI)
  * Returns null on missing key, non-agricultural query, or network/API failure to trigger FR-28/FR-35 fallback
  */
 async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfile = null) {
@@ -108,10 +111,11 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
     : '';
 
   const systemPrompt =
-    'আপনি "agroWish" কৃষি সহায়ক এআই। সম্ভাষণ জানানোর সময় সর্বদা "আসসালামু আলাইকুম" ব্যবহার করুন (কখনোই "নমস্কার" বা "নমস্কার!" ব্যবহার করবেন না), এবং সহজ, স্পষ্ট ও বিনয়ী বাংলায় উত্তর দিন।\n' +
-    '১. নিচে প্রদত্ত যাচাইকৃত কৃষি তথ্যভাণ্ডারের (তথ্যভাণ্ডার) তথ্য প্রাসঙ্গিক হলে অগ্রাধিকার দিয়ে ব্যবহার করুন এবং উত্তর শেষে প্রদত্ত উৎস উল্লেখ করুন।\n' +
-    '২. যদি প্রশ্নটি বাংলাদেশের কৃষি, ফসল, সবজি, পোকামাকড়, রোগবালাই, মাটি, সার, সেচ, মাছ/পোল্ট্রি/গবাদিপশু পালন কিংবা agroWish কীভাবে সাহায্য করতে পারে সে সংক্রান্ত হয় কিন্তু তথ্যভাণ্ডারে সরাসরি না থাকে, তবে বাংলাদেশ কৃষি সম্প্রসারণ অধিদপ্তর (DAE), BARI ও BRRI-এর প্রচলিত বৈজ্ঞানিক ও সমন্বিত বালাই ব্যবস্থাপনা (IPM) অনুসারে সঠিক ও নিরাপদ পরামর্শ দিন, রাসায়নিক বালাইনাশকের নির্দিষ্ট মাত্রার ক্ষেত্রে স্থানীয় উপজেলা কৃষি কর্মকর্তার পরামর্শ নিতে বলুন এবং শেষে "তথ্যসূত্র: বাংলাদেশ কৃষি সম্প্রসারণ নির্দেশিকা (DAE/BARI মানদণ্ড)" উল্লেখ করুন।\n' +
-    '৩. যদি প্রশ্নটি কৃষি বা খামার ব্যবস্থাপনার সাথে সম্পূর্ণ সম্পর্কহীন হয় (যেমন: খেলাধুলা, রাজনীতি, প্রোগ্রামিং, সিনেমা), তবে শুধুমাত্র NON_AGRI_QUERY লিখুন।';
+    'আপনি "agroWish" কৃষি সহায়ক এআই। আপনি বাংলা, ইংরেজি এবং বাংলিশ (Banglish—যেমন "december month e ki ki cas kora jay") সব ধরনের প্রশ্ন বুঝতে পারেন।\n' +
+    '১. ভাষার নিয়ম: ব্যবহারকারী ইংরেজিতে প্রশ্ন করলে স্পষ্ট ও ভদ্র ইংরেজিতে (English) উত্তর দিন। ব্যবহারকারী বাংলা বা বাংলিশে (Banglish) প্রশ্ন করলে সহজ, স্পষ্ট ও বিনয়ী বাংলায় উত্তর দিন এবং বাংলায় সম্ভাষণ জানানোর সময় সর্বদা "আসসালামু আলাইকুম" ব্যবহার করুন (কখনোই "নমস্কার" বা "নমস্কার!" ব্যবহার করবেন না)।\n' +
+    '২. নিচে প্রদত্ত যাচাইকৃত কৃষি তথ্যভাণ্ডারের (তথ্যভাণ্ডার) তথ্য প্রাসঙ্গিক হলে অগ্রাধিকার দিয়ে ব্যবহার করুন এবং উত্তরের শেষে প্রদত্ত উৎস উল্লেখ করুন।\n' +
+    '৩. যদি প্রশ্নটি বাংলাদেশের কৃষি, মৌসুমি চাষাবাদ (যেমন কোন মাসে কী চাষ করা যায়), বাগান, ফসল, সবজি, পোকামাকড়, রোগবালাই, মাটি, সার, সেচ, মাছ/পোল্ট্রি/গবাদিপশু পালন, সাধারণ সম্ভাষণ (Hello/হ্যালো/সালাম) কিংবা agroWish কীভাবে সাহায্য করতে পারে সে সংক্রান্ত হয় কিন্তু তথ্যভাণ্ডারে সরাসরি না থাকে, তবে বাংলাদেশ কৃষি সম্প্রসারণ অধিদপ্তর (DAE), BARI ও BRRI-এর প্রচলিত বৈজ্ঞানিক ও সমন্বিত বালাই ব্যবস্থাপনা (IPM) অনুসারে সঠিক ও নিরাপদ পরামর্শ দিন, রাসায়নিক বালাইনাশকের নির্দিষ্ট মাত্রার ক্ষেত্রে স্থানীয় উপজেলা কৃষি কর্মকর্তার পরামর্শ নিতে বলুন এবং শেষে তথ্যসূত্র হিসেবে "বাংলাদেশ কৃষি সম্প্রসারণ নির্দেশিকা (DAE/BARI মানদণ্ড)" (বা ইংরেজি উত্তরে "Source: Bangladesh DAE/BARI Agricultural Guidelines") উল্লেখ করুন।\n' +
+    '৪. শুধুমাত্র একদম অর্থহীন এলোমেলো অক্ষর বা কৃষি/খামার/সম্ভাষণের সাথে সম্পূর্ণ সম্পর্কহীন বিষয় (যেমন: রাজনীতি, সিনেমা, প্রোগ্রামিং, খেলাধুলা) হলে কেবলমাত্র NON_AGRI_QUERY লিখুন। সাধারণ সম্ভাষণ বা মৌসুমি ফসল সংক্রান্ত কোনো প্রশ্নে কখনোই NON_AGRI_QUERY লিখবেন না।';
   const userPrompt = `${profileLine}\n\nতথ্যভাণ্ডার:\n${contextBlock}\n\nকৃষকের প্রশ্ন: ${question}`;
 
   const controller = new AbortController();
@@ -119,23 +123,20 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
 
   try {
     if (geminiKey) {
-      // AQ.* keys are Vertex AI express-mode keys (aiplatform.googleapis.com);
-      // AIza* keys use the Generative Language API. Generative Language is also kept as fallback.
-      const isVertexKey = geminiKey.startsWith('AQ.');
       const encodedKey = encodeURIComponent(geminiKey);
       const endpoints = [];
-      if (isVertexKey) {
-        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-        endpoints.push({
-          label: `vertex:${vertexModel}`,
-          url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`
-        });
-      }
-      const glModels = [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean);
+      const glModels = [process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean);
       for (const model of [...new Set(glModels)]) {
         endpoints.push({
           label: `generativelanguage:${model}`,
           url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`
+        });
+      }
+      if (geminiKey.startsWith('AQ.')) {
+        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+        endpoints.push({
+          label: `vertex:${vertexModel}`,
+          url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`
         });
       }
 
@@ -149,13 +150,15 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-              generationConfig: { temperature: 0.2, maxOutputTokens: 800 }
+              generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
             })
           });
           if (resp.ok) {
             const json = await resp.json();
             const parts = json?.candidates?.[0]?.content?.parts || [];
-            const text = parts.map((p) => p.text || '').join('').trim();
+            const outputParts = parts.filter((p) => p && p.thought !== true);
+            const selectedParts = outputParts.length > 0 ? outputParts : parts;
+            const text = selectedParts.map((p) => p.text || '').join('').trim();
             if (text) {
               if (text.includes('NON_AGRI_QUERY')) return null;
               return normalizeBanglaGreeting(text);
@@ -364,7 +367,7 @@ router.post('/message', async (req, res) => {
         }
       }
     } else {
-      const llmReply = isAgriculturalOrBanglaQuery(cleanMessage)
+      const llmReply = isEligibleForLlm(cleanMessage)
         ? await generateGroundedLlmResponse(cleanMessage, [], farmProfile)
         : null;
 

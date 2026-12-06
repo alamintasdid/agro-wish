@@ -98,6 +98,7 @@ export default function FarmProfileForm({ onProfileSaved }) {
   const [initialLoading, setInitialLoading] = useState(true);
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [hadExistingProfile, setHadExistingProfile] = useState(false);
 
   // 1. Fetch saved farm conditions on mount (GET /api/profile/me)
   useEffect(() => {
@@ -129,8 +130,9 @@ export default function FarmProfileForm({ onProfileSaved }) {
             existing_resources: Array.isArray(p.existing_resources) ? p.existing_resources : []
           });
 
+          setHadExistingProfile(Boolean(data.isComplete));
           if (onProfileSaved) {
-            onProfileSaved(p, data.isComplete);
+            onProfileSaved(p, data.isComplete, false);
           }
         }
       } catch (err) {
@@ -273,9 +275,11 @@ export default function FarmProfileForm({ onProfileSaved }) {
         throw new Error(data.message || 'খামারের তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।');
       }
 
+      const shouldRedirect = !hadExistingProfile;
+      setHadExistingProfile(true);
       setSuccessMessage('আপনার খামারের তথ্য সফলভাবে সংরক্ষিত হয়েছে!');
       if (onProfileSaved) {
-        onProfileSaved(data.profile, true);
+        onProfileSaved(data.profile, true, shouldRedirect);
       }
     } catch (err) {
       setErrorMessage(err.message || 'সার্ভার সংযোগে ত্রুটি দেখা দিয়েছে।');

@@ -152,10 +152,10 @@ export default function App() {
     setIsAuthModalOpen(false);
   };
 
-  const handleProfileSaved = (updatedProfile, complete) => {
+  const handleProfileSaved = (updatedProfile, complete, shouldRedirect = false) => {
     setProfileSummary(updatedProfile);
     setIsProfileComplete(complete);
-    if (complete) {
+    if (complete && shouldRedirect) {
       setActiveTab('mixed');
     }
   };
