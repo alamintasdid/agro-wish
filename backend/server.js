@@ -32,9 +32,8 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Security Headers & Input Sanitization
+// Security Headers
 app.use(securityHeaders);
-app.use(sanitizeInputs);
 
 // Enable CORS for frontend client
 app.use(cors({
@@ -52,6 +51,9 @@ app.use(cors({
 // Express JSON body parser
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Input Sanitization (must run after body parsers so req.body is populated)
+app.use(sanitizeInputs);
 
 // Apply Global API Rate Limiting to all /api routes
 app.use('/api', apiLimiter);
@@ -77,7 +79,7 @@ app.get('/api/health', (req, res) => {
       { id: 'M2', lead: 'Most Tasnim Jahan Rifa (241-35-116)', role: 'Backend & Data Lead', features: 'Authentication & Database Schema' },
       { id: 'M3', lead: 'Tasdid Al Amin (241-35-108)', role: 'Frontend & Usability Lead', features: 'Farm Profile Form & Bangla UI' }
     ],
-    endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
+    endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/lands', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
     port: PORT,
     timestamp: new Date().toISOString()
   });
@@ -130,22 +132,53 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Express Server on PORT 5000 and test DB connection pool
-const server = app.listen(PORT, async () => {
-  console.log('================================================================');
-  console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
-  console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
-  console.log('================================================================');
-  
-  // Test database connection automatically on boot
-  await testConnection();
-});
+// Start Express Server on PORT and test DB connection pool
+let server;
+let listenRetries = 0;
 
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
+function startServer() {
+  server = app.listen(PORT, async () => {
+    console.log('================================================================');
+    console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
+    console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
+    console.log('================================================================');
+
+    // Test database connection automatically on boot
+    await testConnection();
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      if (listenRetries < 5) {
+        listenRetries += 1;
+        setTimeout(startServer, 350);
+        return;
+      }
+      console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
+      process.exit(1);
+    }
+    console.error('[Server Error]', err);
     process.exit(1);
+  });
+}
+
+startServer();
+
+function shutdownGracefully(signal) {
+  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+  if (!server) {
+    process.exit(0);
+    return;
   }
-  console.error('[Server Error]', err);
-  process.exit(1);
-});
+  if (typeof server.closeAllConnections === 'function') {
+    server.closeAllConnections();
+  }
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 500).unref();
+}
+
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+process.on('SIGBREAK', () => shutdownGracefully('SIGBREAK'));

@@ -15,9 +15,9 @@ const { logAudit } = require('../utils/auditLogger');
 const {
   RFC_EMAIL_REGEX,
   BD_PHONE_REGEX,
+  getLockedFields,
   normalizeBdPhone,
-  validatePasswordStrength: validateStrongPassword,
-  getLockedFields
+  validatePasswordStrength: validateStrongPassword
 } = require('../utils/validation');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'agrowish_secret_key_jwt_2026';
@@ -183,23 +183,29 @@ router.post('/register', authLimiter, async (req, res) => {
     const finalEmail = rawEmail || null;
     const finalPhone = rawPhone || null;
 
-    // 7. Insert record into users table
+    // 8. Insert record into users table
     let newUserId;
     try {
       const [insertResult] = await pool.execute(
-        `INSERT INTO users (full_name, email, phone, registered_with, password_hash, role, dob, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT INTO users (full_name, email, phone, registered_with, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [trimmedName, finalEmail, finalPhone, registeredWith, password_hash, assignedRole, cleanDob, 'ACTIVE']
       );
       newUserId = insertResult.insertId;
     } catch (insertErr) {
-      if (insertErr.code === 'ER_DUP_ENTRY') throw insertErr;
-      const [insertFallback] = await pool.execute(
-        `INSERT INTO users (full_name, email, phone, registered_with, password_hash, role)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [trimmedName, finalEmail, finalPhone, registeredWith, password_hash, assignedRole]
-      );
-      newUserId = insertFallback.insertId;
+      try {
+        const [insertResult2] = await pool.execute(
+          'INSERT INTO users (full_name, email, phone, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [trimmedName, finalEmail, finalPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
+        );
+        newUserId = insertResult2.insertId;
+      } catch {
+        // Fallback if dob, status, or registered_with columns are not yet present
+        const [insertFallback] = await pool.execute(
+          'INSERT INTO users (full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)',
+          [trimmedName, finalEmail, finalPhone, password_hash, assignedRole]
+        );
+        newUserId = insertFallback.insertId;
+      }
     }
 
     // 8. Auto-create initial farmer_profile for farmers
@@ -232,7 +238,18 @@ router.post('/register', authLimiter, async (req, res) => {
       success: true,
       message: 'ব্যবহারকারী সফলভাবে নিবন্ধিত হয়েছে।',
       token,
-      user: userData
+      user: {
+        id: userData.id,
+        user_id: userData.id,
+        full_name: userData.full_name,
+        name: userData.full_name,
+        email: userData.email,
+        phone: userData.phone,
+        registered_with: registeredWith,
+        locked_fields: getLockedFields(registeredWith),
+        role: userData.role,
+        dob: userData.dob
+      }
     });
   } catch (error) {
     console.error('[Register API Error]', {
@@ -272,18 +289,28 @@ router.post('/login', authLimiter, async (req, res) => {
     }
 
     const cleanIdentifier = identifier.toLowerCase();
-    const cleanPhone = identifier.replace(/\s+/g, '').replace(/^\+88/, '');
-    const standardPhone = cleanPhone.startsWith('01') ? cleanPhone : `0${cleanPhone}`;
+    const standardPhone = normalizeBdPhone(identifier);
 
     // 1. Lookup user by email OR phone
-    const [rows] = await pool.execute(
-      `SELECT user_id, full_name, email, phone, registered_with, password_hash, role,
-              blood_group, nationality, status
-       FROM users
-       WHERE LOWER(email) = ? OR phone = ? OR phone = ?
-       LIMIT 1`,
-      [cleanIdentifier, identifier, standardPhone]
-    );
+    let rows;
+    try {
+      [rows] = await pool.execute(
+        `SELECT user_id, full_name, email, phone, registered_with, password_hash, role,
+                blood_group, nationality, status
+         FROM users
+         WHERE LOWER(email) = ? OR phone = ? OR phone = ?
+         LIMIT 1`,
+        [cleanIdentifier, identifier, standardPhone]
+      );
+    } catch {
+      [rows] = await pool.execute(
+        `SELECT user_id, full_name, email, phone, password_hash, role
+         FROM users
+         WHERE LOWER(email) = ? OR phone = ? OR phone = ?
+         LIMIT 1`,
+        [cleanIdentifier, identifier, standardPhone]
+      );
+    }
 
     if (rows.length === 0) {
       return res.status(401).json({
@@ -332,6 +359,8 @@ router.post('/login', authLimiter, async (req, res) => {
     };
 
     const token = generateToken(payload);
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
+
     return res.status(200).json({
       success: true,
       message: 'লগইন সফল হয়েছে!',
@@ -397,6 +426,13 @@ router.post('/admin-login', authLimiter, async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'প্রবেশাধিকার সংরক্ষিত! এই ইন্টারফেসে শুধুমাত্র অ্যাডমিন প্রবেশ করতে পারবেন। (Access denied: Admin role required)'
+      });
+    }
+
+    if (user.status === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        message: 'আপনার অ্যাডমিন অ্যাকাউন্টটি সাময়িকভাবে স্থগিত রয়েছে। (Account suspended)'
       });
     }
 

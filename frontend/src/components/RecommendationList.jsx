@@ -27,8 +27,11 @@ import {
   Info
 } from 'lucide-react';
 
-export default function RecommendationList({ onNavigateToProfile, onNavigateToResources }) {
+export default function RecommendationList({ initialLandId = null, onLandChange, onNavigateToProfile, onNavigateToResources }) {
   const [recommendationId, setRecommendationId] = useState(null);
+  const [availableLands, setAvailableLands] = useState([]);
+  const [selectedLandId, setSelectedLandId] = useState(initialLandId ? String(initialLandId) : '');
+  const [selectedPlotInfo, setSelectedPlotInfo] = useState(null);
   const [cropOptions, setCropOptions] = useState([]);
   const [integratedOptions, setIntegratedOptions] = useState([]);
   const [wasteOptions, setWasteOptions] = useState([]);
@@ -52,7 +55,7 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  const generateRecommendations = async () => {
+  const generateRecommendations = async (landIdOverride = selectedLandId) => {
     const token = localStorage.getItem('agrowish_token');
     if (!token) {
       setErrorMessage('অনুগ্রহ করে লগইন করুন।');
@@ -67,13 +70,14 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
     setFeedbackMessage('');
 
     try {
+      const reqBody = landIdOverride ? { land_id: parseInt(landIdOverride, 10) } : {};
       const res = await fetch('/api/recommendations/generate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({})
+        body: JSON.stringify(reqBody)
       });
 
       const data = await res.json();
@@ -89,6 +93,8 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
       }
 
       setRecommendationId(data.recommendation_id || null);
+      setAvailableLands(data.available_lands || []);
+      setSelectedPlotInfo(data.selected_plot || null);
       setCropOptions(data.crop_options || data.recommendations || []);
       setIntegratedOptions(data.integrated_options || []);
       setWasteOptions(data.waste_to_value_options || []);
@@ -112,8 +118,16 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
   };
 
   useEffect(() => {
-    generateRecommendations();
-  }, []);
+    const nextId = initialLandId ? String(initialLandId) : '';
+    setSelectedLandId(nextId);
+    generateRecommendations(nextId);
+  }, [initialLandId]);
+
+  const handlePlotSelect = (nextLandId) => {
+    setSelectedLandId(nextLandId);
+    if (onLandChange) onLandChange(nextLandId ? parseInt(nextLandId, 10) : null);
+    generateRecommendations(nextLandId);
+  };
 
   const toggleCostAccordion = (cropId) => {
     setExpandedCostId((prev) => (prev === cropId ? null : cropId));
@@ -228,6 +242,21 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {availableLands.length > 0 && (
+              <select
+                aria-label="জমির প্লট নির্বাচন"
+                value={selectedLandId}
+                onChange={(e) => handlePlotSelect(e.target.value)}
+                className="px-3 py-2 min-h-11 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer"
+              >
+                <option value="">খামার প্রোফাইলের জমি (ডিফল্ট)</option>
+                {availableLands.map((l) => (
+                  <option key={l.land_id} value={String(l.land_id)}>
+                    {l.plot_name} ({l.area_decimals} শতক)
+                  </option>
+                ))}
+              </select>
+            )}
             {onNavigateToResources && (
               <button
                 type="button"
@@ -239,7 +268,7 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
             )}
             <button
               type="button"
-              onClick={generateRecommendations}
+              onClick={() => generateRecommendations(selectedLandId)}
               className="flex items-center gap-1.5 px-4 py-2 min-h-11 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -252,6 +281,11 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
         {farmerSummary && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
             <span className="font-bold">খামার সারাংশ:</span>
+            {selectedPlotInfo && (
+              <span className="bg-teal-50 text-teal-800 px-2.5 py-1 rounded-lg border border-teal-200 font-bold">
+                প্লট: {selectedPlotInfo.plot_name}
+              </span>
+            )}
             <span className="bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">জেলা: {farmerSummary.district}</span>
             <span className="bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">জমি: {farmerSummary.land_size} শতক</span>
             <span className="bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">মাটি: {farmerSummary.soil_type}</span>
@@ -328,7 +362,7 @@ export default function RecommendationList({ onNavigateToProfile, onNavigateToRe
 
               return (
                 <div
-                  key={crop.crop_id}
+                  key={crop.crop_id || index}
                   className={`rounded-3xl border bg-white shadow-xs overflow-hidden transition-all ${
                     isSelected ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200/90'
                   }`}

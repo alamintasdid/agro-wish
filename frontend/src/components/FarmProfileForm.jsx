@@ -338,6 +338,12 @@ export default function FarmProfileForm({ onProfileSaved, onViewRecommendations 
 
       const shouldRedirect = !hadExistingProfile;
       setHadExistingProfile(true);
+      if (data.profile) {
+        setSavedProfile(data.profile);
+        setIsProfileComplete(true);
+        setFormData(profileToForm(data.profile));
+        setIsEditing(false);
+      }
       setSuccessMessage('আপনার খামারের তথ্য সফলভাবে সংরক্ষিত হয়েছে!');
       setSavedRecently(true);
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
@@ -832,7 +838,6 @@ export default function FarmProfileForm({ onProfileSaved, onViewRecommendations 
                 id="farm-goal"
                 type="text"
                 name="farming_goal"
-                maxLength={120}
                 value={formData.farming_goal}
                 onChange={handleChange}
                 placeholder="যেমন: সুষম মুনাফা ও খাদ্য নিরাপত্তা"

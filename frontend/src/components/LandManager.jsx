@@ -6,13 +6,14 @@ import {
   CheckCircle2,
   AlertCircle,
   Lock,
-  BarChart3,
-  Sprout,
-  Droplet,
+  Sparkles,
+  ArrowRight,
   Layers,
-  Calendar,
   TrendingUp,
-  Info
+  Droplet,
+  Calendar,
+  Info,
+  BarChart3
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -25,16 +26,16 @@ const SOIL_OPTIONS = [
 ];
 
 const ELEVATION_OPTIONS = [
-  { value: 'HIGH', bn: 'উঁচু জমি', en: 'High Land' },
+  { value: 'HIGH_LAND', bn: 'উঁচু জমি', en: 'High Land' },
   { value: 'MEDIUM_HIGH', bn: 'মাঝারি উঁচু', en: 'Medium High' },
   { value: 'MEDIUM_LOW', bn: 'মাঝারি নিচু', en: 'Medium Low' },
-  { value: 'LOW', bn: 'নিচু জমি', en: 'Low Land' }
+  { value: 'LOW_LAND', bn: 'নিচু জমি', en: 'Low Land' }
 ];
 
 const OWNERSHIP_OPTIONS = [
   { value: 'OWNED', bn: 'নিজস্ব মালিকানা', en: 'Owned' },
   { value: 'LEASED', bn: 'লিজ / ইজারা', en: 'Leased' },
-  { value: 'SHARECROP', bn: 'বর্গা চাষ', en: 'Sharecrop' }
+  { value: 'SHARED', bn: 'বর্গা চাষ', en: 'Sharecrop' }
 ];
 
 const SEASON_FILTERS = [
@@ -59,7 +60,7 @@ function formatBDT(amount) {
  * Multi-plot land manager supporting Bangladeshi measurement units
  * and an automatic full crop cultivation suitability chart for saved plots.
  */
-export default function LandManager() {
+export default function LandManager({ onRecommendForPlot }) {
   const { lang } = useLanguage();
   const token = localStorage.getItem('agrowish_token');
 
@@ -181,6 +182,38 @@ export default function LandManager() {
     }
   };
 
+  const handleSyncTotalToProfile = async () => {
+    setError('');
+    setStatus('');
+    try {
+      const res = await fetch('/api/lands/sync-profile', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'প্রোফাইলে সংযুক্ত করা যায়নি।');
+      setStatus(data.message);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleApplyPlotToProfile = async (landId) => {
+    setError('');
+    setStatus('');
+    try {
+      const res = await fetch(`/api/lands/${landId}/apply-to-profile`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'প্লট প্রয়োগ করা যায়নি।');
+      setStatus(data.message);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   const handleDelete = async (landId) => {
     setError('');
     setStatus('');
@@ -220,11 +253,23 @@ export default function LandManager() {
     <div className="space-y-6">
       {/* Unit Summary Cards */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <Compass className="w-5 h-5 text-emerald-700" />
-          <h2 className="text-xl font-bold text-slate-900 font-bangla">
-            {lang === 'bn' ? 'খামারের জমি ও একক রূপান্তর' : 'Farm Plots & Land Unit Conversions'}
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Compass className="w-5 h-5 text-emerald-700" />
+            <h2 className="text-xl font-bold text-slate-900 font-bangla">
+              {lang === 'bn' ? 'খামারের জমি ও একক রূপান্তর' : 'Farm Plots & Land Unit Conversions'}
+            </h2>
+          </div>
+          {lands.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSyncTotalToProfile}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer font-bangla self-start sm:self-auto"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'মোট জমি প্রোফাইলে প্রয়োগ করুন' : 'Sync Total to Farm Profile'}</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -403,7 +448,7 @@ export default function LandManager() {
         ) : (
           <div className="divide-y divide-slate-100">
             {lands.map((land) => (
-              <div key={land.land_id} className="py-3 flex items-center justify-between gap-4">
+              <div key={land.land_id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-sm text-slate-900 font-bangla">{land.plot_name}</div>
                   <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5 font-bangla">
@@ -424,18 +469,24 @@ export default function LandManager() {
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setSelectedPlotId(String(land.land_id))}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer font-bangla border ${
-                      String(selectedPlotId) === String(land.land_id)
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    }`}
+                    onClick={() => handleApplyPlotToProfile(land.land_id)}
+                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla"
                   >
-                    {lang === 'bn' ? 'চার্ট দেখুন' : 'View Chart'}
+                    {lang === 'bn' ? 'প্রোফাইলে সেট করুন' : 'Use in Profile'}
                   </button>
+                  {onRecommendForPlot && (
+                    <button
+                      type="button"
+                      onClick={() => onRecommendForPlot(land.land_id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'সুপারিশ পান' : 'Get Advice'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleDelete(land.land_id)}
@@ -451,93 +502,64 @@ export default function LandManager() {
         )}
       </div>
 
-      {/* Full Crop Suitability & Cultivation Chart based on Saved Plot Requirements */}
-      <section
-        aria-labelledby="land-crop-chart-heading"
-        className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-5"
-      >
+      {/* Automatic Full Crop Suitability Chart for Saved Plots */}
+      <section className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
-                <BarChart3 className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <h3 id="land-crop-chart-heading" className="text-lg font-bold text-slate-900 font-bangla">
-                {lang === 'bn'
-                  ? 'সংরক্ষিত জমির জন্য চাষযোগ্য ফসলের পূর্ণাঙ্গ চার্ট'
-                  : 'Full Cultivable Crop Chart for Saved Land Requirements'}
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
+              <BarChart3 className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 font-bangla">
+                {lang === 'bn' ? 'সংরক্ষিত জমির উপযোগী ফসল চাষের পূর্ণাঙ্গ চার্ট' : 'Full Crop Cultivation Chart for Saved Plots'}
               </h3>
-            </div>
-            <p className="text-xs text-slate-500 font-bangla">
-              {lang === 'bn'
-                ? 'আপনার সংরক্ষিত প্লটের মাটির ধরন, জমির উচ্চতা, সেচ সুবিধা, মালিকানা ও জমির পরিমাণ অনুযায়ী BRRI/BARI/DAE মানদণ্ডভিত্তিক চাষযোগ্য ফসলের তালিকা ও লাভ-ক্ষতির চার্ট।'
-                : 'Suitable crops, certified BRRI/BARI varieties, estimated cost, and expected profit calculated from your saved land soil, elevation, irrigation, ownership, and area.'}
-            </p>
-          </div>
-
-          {lands.length > 0 && (
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl shrink-0 font-bangla">
-              <Sprout className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-              <span>
+              <p className="text-xs text-slate-500 font-bangla">
                 {lang === 'bn'
-                  ? `${displayedCrops.length}টি উপযোগী ফসল পাওয়া গেছে`
-                  : `${displayedCrops.length} Suitable Crops Found`}
-              </span>
+                  ? 'আপনার জমির মাটি, উচ্চতা ও সেচ সুবিধা অনুযায়ী উপযোগিতা, খরচ ও সম্ভাব্য লাভের তুলনামূলক হিসাব।'
+                  : 'Suitability score, itemized cost, and revenue comparison based on your saved plot conditions.'}
+              </p>
             </div>
-          )}
+          </div>
         </div>
 
         {chartLoading ? (
-          <div className="py-10 text-center text-xs text-slate-500 font-bangla">
-            {lang === 'bn' ? 'জমির তথ্য অনুযায়ী ফসলের চার্ট তৈরি হচ্ছে...' : 'Generating crop suitability chart...'}
+          <div className="py-8 text-center text-xs text-slate-500 font-bangla">
+            {lang === 'bn' ? 'জমির ফসল চার্ট তৈরি হচ্ছে...' : 'Generating crop suitability chart...'}
           </div>
         ) : lands.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
-            <Sprout className="w-8 h-8 text-emerald-600/70 mx-auto" aria-hidden="true" />
-            <div className="text-sm font-bold text-slate-800 font-bangla">
-              {lang === 'bn'
-                ? 'চার্ট দেখতে কমপক্ষে একটি জমির প্লট সংরক্ষণ করুন'
-                : 'Save at least one land plot to view the cultivation chart'}
-            </div>
-            <p className="text-xs text-slate-500 max-w-lg mx-auto font-bangla">
-              {lang === 'bn'
-                ? 'উপরের ফরমে জমির পরিমাণ, মাটির ধরন, উচ্চতা ও সেচ সুবিধা দিয়ে "জমি সংরক্ষণ করুন" বাটনে ক্লিক করলেই ওই জমিতে কী কী চাষ করা যাবে তার পূর্ণাঙ্গ চার্ট এখানে চলে আসবে।'
-                : 'Enter your plot area, soil type, elevation, and irrigation above and click "Save Plot" to automatically generate the full crop suitability chart here.'}
-            </p>
+          <div className="p-6 text-center rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500 font-bangla">
+            {lang === 'bn'
+              ? 'ফসলের উপযোগিতা চার্ট দেখতে উপরে অন্তত একটি জমির প্লট যোগ করুন।'
+              : 'Add at least one land plot above to view the crop suitability chart.'}
           </div>
         ) : (
-          <div className="space-y-5">
-            {/* Plot Selector & Season Filter Controls */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              {/* Plot Pills */}
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'প্লট নির্বাচন' : 'Select Plot'}>
+          <div className="space-y-4">
+            {/* Plot Selector & Season Filter Bar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  aria-pressed={selectedPlotId === 'ALL'}
                   onClick={() => setSelectedPlotId('ALL')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
                     selectedPlotId === 'ALL'
-                      ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {lang === 'bn'
-                    ? `সকল প্লট (${cropChartData.total_decimals} শতক)`
-                    : `All Plots (${cropChartData.total_decimals} Dec)`}
+                  {lang === 'bn' ? `সকল জমি (${cropChartData.total_decimals} শতক)` : `All Plots (${cropChartData.total_decimals} dec)`}
                 </button>
-                {(cropChartData.plot_charts || []).map((plot) => (
+                {(cropChartData.plot_charts || []).map((pc) => (
                   <button
-                    key={plot.land_id}
+                    key={pc.land_id}
                     type="button"
-                    aria-pressed={String(selectedPlotId) === String(plot.land_id)}
-                    onClick={() => setSelectedPlotId(String(plot.land_id))}
+                    onClick={() => setSelectedPlotId(String(pc.land_id))}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
-                      String(selectedPlotId) === String(plot.land_id)
-                        ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      String(selectedPlotId) === String(pc.land_id)
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {plot.plot_name} ({plot.area_decimals} {lang === 'bn' ? 'শতক' : 'Dec'})
+                    {pc.plot_name} ({pc.area_decimals} {lang === 'bn' ? 'শতক' : 'dec'})
                   </button>
                 ))}
               </div>

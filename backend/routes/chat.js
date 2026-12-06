@@ -11,6 +11,8 @@ const router = express.Router();
 const { pool } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { searchAgriculturalKnowledge } = require('../services/ragService');
+const { CROP_DATABASE } = require('../services/recommendationEngine');
+const { MIXED_CROPPING_DATABASE } = require('../services/mixedCroppingEngine');
 
 router.use(authenticateToken);
 
@@ -72,8 +74,80 @@ async function retrieveKnowledgeDocuments(queryText) {
   }
 }
 
-// Cache endpoints that return 403/404 during this process to avoid repeated failing calls
-const unavailableEndpoints = new Set();
+// TTL-based cache for endpoints that return 403/404 (never cache 400, expire after 10 minutes)
+const ENDPOINT_UNAVAILABLE_TTL_MS = 10 * 60 * 1000;
+const MODEL_DISCOVERY_TTL_MS = 60 * 60 * 1000;
+const unavailableEndpoints = new Map();
+let activeWorkingModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+let discoveredModelsCache = { expiresAt: 0, models: [] };
+
+function isEndpointUnavailable(label) {
+  const expiresAt = unavailableEndpoints.get(label);
+  if (!expiresAt) return false;
+  if (Date.now() >= expiresAt) {
+    unavailableEndpoints.delete(label);
+    return false;
+  }
+  return true;
+}
+
+function markEndpointUnavailable(label) {
+  unavailableEndpoints.set(label, Date.now() + ENDPOINT_UNAVAILABLE_TTL_MS);
+}
+
+function scoreDiscoveredGeminiModel(modelName) {
+  const lower = modelName.toLowerCase();
+  let score = 0;
+  if (lower.includes('flash-lite')) score += 300;
+  else if (lower.includes('flash')) score += 200;
+  else score += 100;
+
+  const versionMatch = lower.match(/gemini-(\d+(?:\.\d+)?)/);
+  if (versionMatch) {
+    score += parseFloat(versionMatch[1]) * 10;
+  }
+  if (!lower.includes('preview') && !lower.includes('exp')) {
+    score += 3;
+  }
+  return score;
+}
+
+/**
+ * Dynamically discovers available generateContent Gemini models (cached for 1 hour)
+ */
+async function discoverGeminiModels(encodedKey, signal) {
+  if (Date.now() < discoveredModelsCache.expiresAt && discoveredModelsCache.models.length > 0) {
+    return discoveredModelsCache.models;
+  }
+  try {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodedKey}`, {
+      method: 'GET',
+      signal
+    });
+    if (!resp.ok) return [];
+    const json = await resp.json();
+    const rawModels = Array.isArray(json?.models) ? json.models : [];
+    const candidates = rawModels
+      .filter((m) => {
+        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        const name = String(m.name || '').toLowerCase();
+        if (!methods.includes('generateContent')) return false;
+        if (!name.includes('gemini')) return false;
+        if (/(embedding|aqa|tts|image|vision|robotics|computer-use|deep-research)/.test(name)) return false;
+        return true;
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .sort((a, b) => scoreDiscoveredGeminiModel(b) - scoreDiscoveredGeminiModel(a));
+
+    discoveredModelsCache = {
+      expiresAt: Date.now() + MODEL_DISCOVERY_TTL_MS,
+      models: candidates
+    };
+    return candidates;
+  } catch {
+    return [];
+  }
+}
 
 function isEligibleForLlm(text) {
   const s = String(text || '').trim();
@@ -91,15 +165,140 @@ function normalizeBanglaGreeting(text) {
 }
 
 /**
+ * Sanitizes multi-turn conversation history so roles strictly alternate user -> model -> user,
+ * skipping leading model turns, consecutive same-role turns, and prior fallback error messages.
+ */
+function buildSanitizedGeminiContents(recentHistory, userPrompt) {
+  const turns = [];
+  if (Array.isArray(recentHistory) && recentHistory.length > 0) {
+    for (const msg of recentHistory) {
+      const rawText = String(msg?.message_text || '').trim();
+      if (!rawText) continue;
+      if (msg.is_fallback) continue;
+      if (rawText.includes('তথ্য পাওয়া যায়নি') || rawText.includes('তথ্য পাওয়া যায়নি') || rawText.includes('তথ্য পাওয়া যায়নি')) {
+        continue;
+      }
+
+      const role = msg.sender === 'USER' ? 'user' : 'model';
+      const clipped = rawText.slice(0, 1200);
+
+      if (turns.length === 0 && role === 'model') {
+        continue;
+      }
+
+      const prev = turns[turns.length - 1];
+      if (prev && prev.role === role) {
+        prev.parts[0].text = `${prev.parts[0].text}\n${clipped}`;
+      } else {
+        turns.push({ role, parts: [{ text: clipped }] });
+      }
+    }
+  }
+
+  const last = turns[turns.length - 1];
+  if (last && last.role === 'user') {
+    last.parts[0].text = `${last.parts[0].text}\n${userPrompt}`;
+  } else {
+    turns.push({ role: 'user', parts: [{ text: userPrompt }] });
+  }
+
+  return turns;
+}
+
+function extractGeminiResponseText(json) {
+  const parts = json?.candidates?.[0]?.content?.parts || [];
+  const outputParts = parts.filter((p) => p && p.thought !== true);
+  const selectedParts = outputParts.length > 0 ? outputParts : parts;
+  return selectedParts.map((p) => p.text || '').join('').trim();
+}
+
+async function callGeminiEndpoint(label, url, systemPrompt, geminiContents, singleTurnContents, geminiKey, signal) {
+  if (isEndpointUnavailable(label)) return { ok: false, nonAgri: false, text: null };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: geminiContents,
+        generationConfig: { temperature: 0.35, maxOutputTokens: 2048 }
+      })
+    });
+
+    if (resp.ok) {
+      const json = await resp.json();
+      const text = extractGeminiResponseText(json);
+      if (text) {
+        if (text.includes('NON_AGRI_QUERY')) {
+          return { ok: true, nonAgri: true, text: null };
+        }
+        return { ok: true, nonAgri: false, text: normalizeBanglaGreeting(text) };
+      }
+      return { ok: false, nonAgri: false, text: null };
+    }
+
+    const errBody = await resp.text();
+    console.error('[Gemini API Error]', label, resp.status, errBody.replace(geminiKey, '***'));
+
+    // If multi-turn request returned HTTP 400, retry immediately as a single-turn request without blacklisting
+    if (resp.status === 400 && geminiContents.length > 1) {
+      const singleResp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: singleTurnContents,
+          generationConfig: { temperature: 0.35, maxOutputTokens: 2048 }
+        })
+      });
+      if (singleResp.ok) {
+        const singleJson = await singleResp.json();
+        const singleText = extractGeminiResponseText(singleJson);
+        if (singleText) {
+          if (singleText.includes('NON_AGRI_QUERY')) {
+            return { ok: true, nonAgri: true, text: null };
+          }
+          return { ok: true, nonAgri: false, text: normalizeBanglaGreeting(singleText) };
+        }
+      } else {
+        const singleErr = await singleResp.text();
+        console.error('[Gemini Single-Turn Retry Error]', label, singleResp.status, singleErr.replace(geminiKey, '***'));
+      }
+      return { ok: false, nonAgri: false, text: null };
+    }
+
+    if (resp.status === 400) {
+      return { ok: false, nonAgri: false, text: null };
+    }
+
+    if (resp.status === 403 || resp.status === 404) {
+      markEndpointUnavailable(label);
+      return { ok: false, nonAgri: false, text: null };
+    }
+
+    if (resp.status !== 503 && resp.status !== 429) {
+      return { ok: false, nonAgri: false, text: null };
+    }
+
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+
+  return { ok: false, nonAgri: false, text: null };
+}
+
+/**
  * Attempts grounded synthesis via configured Gemini AI (primary) or OpenAI (secondary)
- * Uses full farmer profile context + recent multi-turn chat history + verified knowledge docs.
+ * Uses full farmer profile context + sanitized multi-turn chat history + verified knowledge docs.
  */
 async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfile = null, recentHistory = []) {
   const geminiKey = process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim();
   const openaiKey = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim();
   if (!geminiKey && !openaiKey) {
     console.warn('[Chat] GEMINI_API_KEY is not configured in backend/.env — using offline fallback.');
-    return null;
+    return { text: null, nonAgri: false, model: null };
   }
 
   const hasDocs = Array.isArray(matchedDocs) && matchedDocs.length > 0;
@@ -122,18 +321,8 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
 
   const userPrompt = `${profileLine ? `${profileLine}\n\n` : ''}${hasDocs ? `যাচাইকৃত কৃষি তথ্যভাণ্ডার:\n${contextBlock}\n\n` : ''}কৃষকের প্রশ্ন: ${question}`;
 
-  // Build multi-turn Gemini contents from recent history + current prompt
-  const geminiContents = [];
-  if (Array.isArray(recentHistory) && recentHistory.length > 0) {
-    for (const msg of recentHistory) {
-      if (!msg?.message_text) continue;
-      geminiContents.push({
-        role: msg.sender === 'USER' ? 'user' : 'model',
-        parts: [{ text: String(msg.message_text).slice(0, 1200) }]
-      });
-    }
-  }
-  geminiContents.push({ role: 'user', parts: [{ text: userPrompt }] });
+  const geminiContents = buildSanitizedGeminiContents(recentHistory, userPrompt);
+  const singleTurnContents = [{ role: 'user', parts: [{ text: userPrompt }] }];
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -141,60 +330,49 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
   try {
     if (geminiKey) {
       const encodedKey = encodeURIComponent(geminiKey);
-      const endpoints = [];
-      const glModels = [
+      const glModels = [...new Set([
         process.env.GEMINI_MODEL,
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
         'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash'
-      ].filter(Boolean);
-      for (const model of [...new Set(glModels)]) {
-        endpoints.push({
-          label: `generativelanguage:${model}`,
-          url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`
-        });
-      }
-      if (geminiKey.startsWith('AQ.')) {
-        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-        endpoints.push({
-          label: `vertex:${vertexModel}`,
-          url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`
-        });
+        'gemini-2.5-flash-lite'
+      ].filter(Boolean))];
+
+      // 1. Try priority Generative Language models first
+      for (const model of glModels) {
+        const label = `generativelanguage:${model}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`;
+        const result = await callGeminiEndpoint(label, url, systemPrompt, geminiContents, singleTurnContents, geminiKey, controller.signal);
+        if (result.ok) {
+          if (result.nonAgri) return { text: null, nonAgri: true, model };
+          activeWorkingModel = model;
+          return { text: result.text, nonAgri: false, model };
+        }
       }
 
-      for (const { label, url } of endpoints) {
-        if (unavailableEndpoints.has(label)) continue;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: geminiContents,
-              generationConfig: { temperature: 0.35, maxOutputTokens: 2048 }
-            })
-          });
-          if (resp.ok) {
-            const json = await resp.json();
-            const parts = json?.candidates?.[0]?.content?.parts || [];
-            const outputParts = parts.filter((p) => p && p.thought !== true);
-            const selectedParts = outputParts.length > 0 ? outputParts : parts;
-            const text = selectedParts.map((p) => p.text || '').join('').trim();
-            if (text) {
-              if (text.includes('NON_AGRI_QUERY')) return null;
-              return normalizeBanglaGreeting(text);
-            }
-            break;
-          }
-          const errBody = await resp.text();
-          console.error('[Gemini API Error]', label, resp.status, errBody.replace(geminiKey, '***'));
-          if (resp.status === 400 || resp.status === 403 || resp.status === 404) {
-            unavailableEndpoints.add(label);
-            break;
-          }
-          if (resp.status !== 503 && resp.status !== 429) break;
-          await new Promise((r) => setTimeout(r, 1200));
+      // 2. Auto-discover active generateContent models if all priority models failed
+      const triedSet = new Set(glModels);
+      const discovered = await discoverGeminiModels(encodedKey, controller.signal);
+      for (const model of discovered.filter((m) => !triedSet.has(m)).slice(0, 3)) {
+        const label = `generativelanguage:${model}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`;
+        const result = await callGeminiEndpoint(label, url, systemPrompt, geminiContents, singleTurnContents, geminiKey, controller.signal);
+        if (result.ok) {
+          if (result.nonAgri) return { text: null, nonAgri: true, model };
+          activeWorkingModel = model;
+          return { text: result.text, nonAgri: false, model };
+        }
+      }
+
+      // 3. Fallback to Vertex AI only after generativelanguage endpoints
+      if (geminiKey.startsWith('AQ.')) {
+        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+        const label = `vertex:${vertexModel}`;
+        const url = `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`;
+        const result = await callGeminiEndpoint(label, url, systemPrompt, geminiContents, singleTurnContents, geminiKey, controller.signal);
+        if (result.ok) {
+          if (result.nonAgri) return { text: null, nonAgri: true, model: vertexModel };
+          return { text: result.text, nonAgri: false, model: vertexModel };
         }
       }
     }
@@ -221,8 +399,8 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
         const json = await resp.json();
         const text = json?.choices?.[0]?.message?.content;
         if (text && text.trim()) {
-          if (text.includes('NON_AGRI_QUERY')) return null;
-          return normalizeBanglaGreeting(text.trim());
+          if (text.includes('NON_AGRI_QUERY')) return { text: null, nonAgri: true, model: 'gpt-4o-mini' };
+          return { text: normalizeBanglaGreeting(text.trim()), nonAgri: false, model: 'gpt-4o-mini' };
         }
       }
     }
@@ -232,7 +410,106 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
     clearTimeout(timer);
   }
 
-  return null;
+  return { text: null, nonAgri: false, model: null };
+}
+
+/**
+ * Smart local agricultural fallback used ONLY when external LLM APIs are unreachable or rate-limited.
+ * Grounded in CROP_DATABASE and MIXED_CROPPING_DATABASE (DAE/BARI/BRRI standards).
+ */
+function buildLocalAgriculturalFallback(question, farmProfile = null) {
+  const q = String(question || '').trim();
+  if (!isEligibleForLlm(q)) return null;
+
+  const lower = q.toLowerCase();
+  const hasBanglaChars = /[\u0980-\u09FF]/.test(q);
+  const banglishRegex = /\b(ki|kora|jay|korte|amr|amar|ekhn|ekhon|cas|chas|chash|fosol|foshole|dhan|alu|sobji|mas|maas|kivabe|kobe|kon|bhalo|valo|hobe|uchit|korbo|korte|pari)\b/i;
+  const isBanglish = !hasBanglaChars && banglishRegex.test(lower);
+  const replyInEnglish = !hasBanglaChars && !isBanglish;
+
+  const agriPattern = /(\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec|rabi|kharif|crop|crops|grow|growing|plant|planting|season|soil|fertilizer|irrigation|pest|disease|rice|paddy|wheat|potato|maize|corn|tomato|mustard|lentil|jute|mango|chili|onion|brinjal|okra|pumpkin|mungbean|fish|poultry|farm|farming|cultivation|cas|chas|chash|fosol|dhan|alu|sobji|sar|mati|sech|poka|rog|mach|pukur|murgi)\b|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর|রবি|খরিপ|বৈশাখ|জ্যৈষ্ঠ|আষাঢ়|আষাঢ়|শ্রাবণ|ভাদ্র|আশ্বিন|কার্তিক|অগ্রহায়ণ|অগ্রহায়ণ|পৌষ|মাঘ|ফাল্গুন|চৈত্র|ফসল|চাষ|জমি|মাটি|ধান|আলু|ভুট্টা|সবজি|সার|সেচ|পোকা|রোগ|মাছ|পুকুর|মুরগি|কৃষি|আবাদ)/i;
+
+  if (!agriPattern.test(q)) {
+    return null;
+  }
+
+  let detectedSeason = null;
+  let seasonNoteBn = '';
+  let seasonNoteEn = '';
+
+  if (/(\b(march|mar|april|apr|may|june|jun|kharif-1|kharif\s*1|summer)\b|মার্চ|এপ্রিল|মে|জুন|খরিপ-১|গ্রীষ্ম|বৈশাখ|জ্যৈষ্ঠ|চৈত্র)/i.test(lower)) {
+    detectedSeason = 'খরিপ-১';
+    seasonNoteBn = 'মার্চ-জুন সময়কাল বাংলাদেশের খরিপ-১ (গ্রীষ্ম/আউশ) মৌসুম';
+    seasonNoteEn = 'March-June corresponds to Bangladesh Kharif-1 (Summer/Aus) season';
+  } else if (/(\b(july|jul|august|aug|september|sep|sept|kharif-2|kharif\s*2|monsoon)\b|জুলাই|আগস্ট|সেপ্টেম্বর|খরিপ-২|বর্ষা|আষাঢ়|আষাঢ়|শ্রাবণ|ভাদ্র|আশ্বিন)/i.test(lower)) {
+    detectedSeason = 'খরিপ-২';
+    seasonNoteBn = 'জুলাই-অক্টোবর সময়কাল বাংলাদেশের খরিপ-২ (বর্ষা/আমন) মৌসুম';
+    seasonNoteEn = 'July-October corresponds to Bangladesh Kharif-2 (Monsoon/Aman) season';
+  } else if (/(\b(october|oct|november|nov|december|dec|january|jan|february|feb|rabi|winter)\b|অক্টোবর|নভেম্বর|ডিসেম্বর|জানুয়ারি|ফেব্রুয়ারি|রবি|শীত|কার্তিক|অগ্রহায়ণ|অগ্রহায়ণ|পৌষ|মাঘ|ফাল্গুন)/i.test(lower)) {
+    detectedSeason = 'রবি';
+    seasonNoteBn = 'অক্টোবর-ফেব্রুয়ারি (এবং রবি প্রলম্বিত মার্চ পর্যন্ত) বাংলাদেশের রবি (শীতকালীন) মৌসুম';
+    seasonNoteEn = 'October-February represents Bangladesh Rabi (Winter) season';
+  } else if (farmProfile?.season) {
+    detectedSeason = farmProfile.season;
+    seasonNoteBn = `আপনার খামার প্রোফাইলের ${farmProfile.season} মৌসুম অনুযায়ী`;
+    seasonNoteEn = `Based on your farm profile season (${farmProfile.season})`;
+  }
+
+  const seasonCrops = detectedSeason
+    ? CROP_DATABASE.filter((c) => Array.isArray(c.seasons) && c.seasons.includes(detectedSeason))
+    : CROP_DATABASE.slice(0, 6);
+
+  const seasonMixed = detectedSeason
+    ? MIXED_CROPPING_DATABASE.filter((m) => Array.isArray(m.seasons) && m.seasons.includes(detectedSeason)).slice(0, 3)
+    : MIXED_CROPPING_DATABASE.slice(0, 3);
+
+  const seasonalHighlightsBn = {
+    'খরিপ-১': 'আউশ ধান (ব্রি ধান৪৮/৯৮), পাট (ও-৯৮৯৭/রবি-১), ভুট্টা, মুগডাল (বারি মুগ-৬), তিল এবং গ্রীষ্মকালীন সবজি (করলা, ঢেঁড়স, বরবটি, চিচিঙ্গা, চালকুমড়া, কচু)।',
+    'খরিপ-২': 'আমন ধান (ব্রি ধান৪৯/৭৫/৮৭), বর্ষাকালীন সবজি (শিম, লাউ, পুঁইশাক, মুখীকচু) এবং আইলে সবজি চাষ।',
+    'রবি': 'বোরো ধান (ব্রি ধান৮৯/বঙ্গবন্ধু ধান১০০), গম (বারি গম-৩৩), আলু, ভুট্টা, সরিষা (বারি সরিষা-১৪), মসুর ডাল, টমেটো, পেঁয়াজ ও শীতকালীন সবজি।'
+  };
+
+  const seasonalHighlightsEn = {
+    'খরিপ-১': 'Aus rice (BRRI dhan48/98), Jute (O-9897), Maize, Mungbean (BARI Mung-6), Sesame, and summer vegetables (Bitter Gourd, Okra, Yardlong Bean, Taro).',
+    'খরিপ-২': 'Aman rice (BRRI dhan49/75/87), Monsoon vegetables (Country Bean, Bottle Gourd, Malabar Spinach, Taro) and bund cropping.',
+    'রবি': 'Boro rice (BRRI dhan89/Bangabandhu dhan100), Wheat (BARI Gom-33), Potato, Maize, Mustard, Lentil, Tomato, Onion, and winter vegetables.'
+  };
+
+  if (replyInEnglish) {
+    const cropBullets = seasonCrops.slice(0, 5).map((c) => {
+      const vars = (c.varieties || []).slice(0, 2).map((v) => v.name).join(', ');
+      return `- ${c.name} (${c.name_bn})${vars ? ` — Varieties: ${vars}` : ''} | Soils: ${(c.suitable_soils || []).join(', ')}`;
+    }).join('\n');
+
+    const mixedBullets = seasonMixed.map((m) => (
+      `- ${m.name_en} (LER ${m.ler}, +${m.land_advantage_percentage}% land productivity)`
+    )).join('\n');
+
+    return (
+      `${seasonNoteEn ? `${seasonNoteEn}.\n\n` : ''}` +
+      `${detectedSeason && seasonalHighlightsEn[detectedSeason] ? `Recommended seasonal crops: ${seasonalHighlightsEn[detectedSeason]}\n\n` : ''}` +
+      `Suitable Crops (DAE / BARI / BRRI):\n${cropBullets}\n\n` +
+      `${mixedBullets ? `Profitable Mixed Cropping Options:\n${mixedBullets}\n\n` : ''}` +
+      `Tip: Ensure proper drainage/irrigation based on your soil type and consult your local Upazila Agriculture Office (DAE) for location-specific seed and fertilizer doses.\n\nSource: DAE / BARI / BRRI (agroWish Knowledge Base)`
+    );
+  }
+
+  const cropBulletsBn = seasonCrops.slice(0, 5).map((c) => {
+    const vars = (c.varieties || []).slice(0, 2).map((v) => v.name_bn || v.name).join(', ');
+    return `- ${c.name_bn}${vars ? ` (জাত: ${vars})` : ''} — উপযোগী মাটি: ${(c.suitable_soils || []).join(', ')}`;
+  }).join('\n');
+
+  const mixedBulletsBn = seasonMixed.map((m) => (
+    `- ${m.name_bn} (LER ${m.ler}, +${m.land_advantage_percentage}% বাড়তি উৎপাদনশীলতা)`
+  )).join('\n');
+
+  return (
+    `আসসালামু আলাইকুম! ${seasonNoteBn ? `${seasonNoteBn}।` : 'বাংলাদেশের কৃষি মৌসুম অনুযায়ী আপনার জন্য উপযোগী ফসল ও পরামর্শ নিচে দেওয়া হলো:'}\n\n` +
+    `${detectedSeason && seasonalHighlightsBn[detectedSeason] ? `প্রধান সুপারিশকৃত ফসল: ${seasonalHighlightsBn[detectedSeason]}\n\n` : ''}` +
+    `উপযোগী ফসল ও জাত (DAE / BARI / BRRI):\n${cropBulletsBn}\n\n` +
+    `${mixedBulletsBn ? `লাভজনক মিশ্র চাষ মডেল:\n${mixedBulletsBn}\n\n` : ''}` +
+    `পরামর্শ: মাটির ধরন ও সেচ সুবিধা অনুযায়ী বীজ বপন করুন এবং জমিতে পানি নিষ্কাশন ব্যবস্থা ঠিক রাখুন। সার ও বালাইনাশকের সুনির্দিষ্ট মাত্রার জন্য স্থানীয় উপজেলা কৃষি অফিস (DAE)-এর সাথে পরামর্শ করুন।\n\nউৎস: DAE / BARI / BRRI (agroWish কৃষি তথ্যভাণ্ডার)`
+  );
 }
 
 /**
@@ -244,7 +521,7 @@ router.get('/status', (req, res) => {
   return res.status(200).json({
     success: true,
     gemini_configured: geminiConfigured,
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+    model: activeWorkingModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
   });
 });
 
@@ -276,19 +553,6 @@ router.get('/sessions', async (req, res) => {
     console.error('[GET /api/chat/sessions Error]', error);
     return res.status(500).json({ success: false, message: 'চ্যাট সেশন লোড করতে সমস্যা হয়েছে।' });
   }
-});
-
-/**
- * GET /api/chat/status
- * Reports whether Gemini AI is configured and active for the chat assistant
- */
-router.get('/status', (req, res) => {
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
-  return res.status(200).json({
-    success: true,
-    gemini_configured: geminiConfigured,
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
-  });
 });
 
 /**
@@ -381,14 +645,17 @@ router.post('/message', async (req, res) => {
     let recentHistory = [];
     try {
       const [histRows] = await pool.execute(
-        `SELECT sender, message_text
+        `SELECT message_id, sender, message_text, is_fallback
          FROM chat_messages
          WHERE session_id = ? AND message_id < ?
          ORDER BY message_id DESC
          LIMIT 6`,
         [activeSessionId, userMsgInsert.insertId]
       );
-      recentHistory = histRows.reverse();
+      recentHistory = histRows
+        .filter((r) => !r.message_id || r.message_id < userMsgInsert.insertId)
+        .sort((a, b) => (a.message_id || 0) - (b.message_id || 0))
+        .slice(-6);
     } catch {
       recentHistory = [];
     }
@@ -417,9 +684,9 @@ router.post('/message', async (req, res) => {
       sourceTitle = topDoc.title;
       sourceOrg = topDoc.source;
 
-      const llmReply = await generateGroundedLlmResponse(cleanMessage, matchedDocs, farmProfile, recentHistory);
-      if (llmReply) {
-        replyText = llmReply;
+      const llmResult = await generateGroundedLlmResponse(cleanMessage, matchedDocs, farmProfile, recentHistory);
+      if (llmResult.text) {
+        replyText = llmResult.text;
         usedLlm = true;
         isFallback = false;
       } else {
@@ -434,23 +701,36 @@ router.post('/message', async (req, res) => {
         }
       }
     } else {
-      const llmReply = isEligibleForLlm(cleanMessage)
+      const eligible = isEligibleForLlm(cleanMessage);
+      const llmResult = eligible
         ? await generateGroundedLlmResponse(cleanMessage, [], farmProfile, recentHistory)
-        : null;
+        : { text: null, nonAgri: false, model: null };
 
-      if (llmReply) {
-        replyText = llmReply;
+      if (llmResult.text) {
+        replyText = llmResult.text;
         usedLlm = true;
         isFallback = false;
         sourceTitle = 'Gemini AI কৃষি সহায়ক (DAE / BARI মানদণ্ড)';
         sourceOrg = 'Google Gemini AI + agroWish';
       } else {
-        // FR-35: No match safe fallback
-        isFallback = true;
-        replyText =
-          'তথ্য পাওয়া যায়নি, উপজেলা কৃষি কর্মকর্তার পরামর্শ নিন।\n\n' +
-          'দুঃখিত, আপনার প্রশ্নটির সাথে সরাসরি সামঞ্জস্যপূর্ণ তথ্য আমাদের যাচাইকৃত কৃষি তথ্যভাণ্ডারে খুঁজে পাওয়া যায়নি। ' +
-          'সঠিক রোগ নির্ণয় ও ফসল ব্যবস্থাপনার জন্য অনুগ্রহ করে আপনার স্থানীয় উপজেলা কৃষি অফিস (DAE) অথবা নিকটস্থ উপ-সহকারী কৃষি কর্মকর্তার পরামর্শ নিন।';
+        const localFallback = eligible && !llmResult.nonAgri
+          ? buildLocalAgriculturalFallback(cleanMessage, farmProfile)
+          : null;
+
+        if (localFallback) {
+          replyText = localFallback;
+          usedLlm = false;
+          isFallback = false;
+          sourceTitle = 'agroWish স্থানীয় কৃষি তথ্যভাণ্ডার (DAE / BARI / BRRI)';
+          sourceOrg = 'DAE / BARI / BRRI (agroWish)';
+        } else {
+          // FR-35: No match safe fallback
+          isFallback = true;
+          replyText =
+            'তথ্য পাওয়া যায়নি, উপজেলা কৃষি কর্মকর্তার পরামর্শ নিন।\n\n' +
+            'দুঃখিত, আপনার প্রশ্নটির সাথে সরাসরি সামঞ্জস্যপূর্ণ তথ্য আমাদের যাচাইকৃত কৃষি তথ্যভাণ্ডারে খুঁজে পাওয়া যায়নি। ' +
+            'সঠিক রোগ নির্ণয় ও ফসল ব্যবস্থাপনার জন্য অনুগ্রহ করে আপনার স্থানীয় উপজেলা কৃষি অফিস (DAE) অথবা নিকটস্থ উপ-সহকারী কৃষি কর্মকর্তার পরামর্শ নিন।';
+        }
       }
     }
 

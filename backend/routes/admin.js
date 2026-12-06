@@ -229,7 +229,7 @@ router.put('/varieties/:id', async (req, res) => {
       `UPDATE crop_varieties
        SET crop_id = ?, variety_name = ?, bengali_name = ?, duration_days = ?, yield_per_decimal_kg = ?, recommended_regions = ?, pest_resistance_notes = ?
        WHERE variety_id = ?`,
-      [parseInt(crop_id, 10), String(variety_name).trim(), bengali_name, parseInt(duration_days, 10), parseFloat(yield_per_decimal_kg), recommended_regions, pest_resistance_notes, varietyId]
+      [parseInt(crop_id, 10), String(variety_name).trim(), bengali_name ?? null, parseInt(duration_days, 10), parseFloat(yield_per_decimal_kg), recommended_regions ?? 'All Bangladesh', pest_resistance_notes ?? null, varietyId]
     );
 
     const [updated] = await pool.execute('SELECT * FROM crop_varieties WHERE variety_id = ? LIMIT 1', [varietyId]);
@@ -320,7 +320,7 @@ router.put('/cost-items/:id', async (req, res) => {
       `UPDATE cost_items
        SET crop_id = ?, item_name = ?, item_category = ?, cost_min_per_decimal = ?, cost_max_per_decimal = ?, unit_note = ?
        WHERE cost_item_id = ?`,
-      [parseInt(crop_id, 10), String(item_name).trim(), cleanCat, parseFloat(cost_min_per_decimal), parseFloat(cost_max_per_decimal), unit_note, itemId]
+      [parseInt(crop_id, 10), String(item_name).trim(), cleanCat, parseFloat(cost_min_per_decimal), parseFloat(cost_max_per_decimal), unit_note ?? 'প্রতি শতক (টাকা)', itemId]
     );
 
     const [updated] = await pool.execute('SELECT * FROM cost_items WHERE cost_item_id = ? LIMIT 1', [itemId]);
@@ -568,7 +568,7 @@ router.put('/knowledge/:id', async (req, res) => {
       `UPDATE knowledge_documents
        SET admin_id = ?, title = ?, source = ?, category = ?, keywords = ?, content = ?
        WHERE doc_id = ?`,
-      [req.user.user_id, String(title).trim(), String(source).trim(), String(category || 'সাধারণ কৃষি').trim(), keywords, String(content).trim(), docId]
+      [req.user.user_id, String(title).trim(), String(source).trim(), String(category || 'সাধারণ কৃষি').trim(), keywords ?? null, String(content).trim(), docId]
     );
 
     const [updated] = await pool.execute('SELECT * FROM knowledge_documents WHERE doc_id = ? LIMIT 1', [docId]);
@@ -669,7 +669,7 @@ router.get('/users', async (req, res) => {
     const totalUsers = countRows[0].total;
 
     const dataSql = `
-      SELECT u.user_id, u.full_name, u.email, u.phone, u.role, u.created_at,
+      SELECT u.user_id, u.full_name, u.email, u.phone, u.role, u.status, u.created_at,
              fp.district, fp.upazila, fp.land_size, fp.season
       FROM users u
       LEFT JOIN farmer_profiles fp ON u.user_id = fp.user_id
@@ -700,8 +700,11 @@ router.get('/users', async (req, res) => {
 router.get('/users/:id', async (req, res) => {
   try {
     const userId = parseInt(req.params.id, 10);
+    if (isNaN(userId) || userId <= 0) {
+      return res.status(400).json({ success: false, message: 'অবৈধ ব্যবহারকারী আইডি।' });
+    }
     const [userRows] = await pool.execute(
-      `SELECT u.user_id, u.full_name, u.email, u.phone, u.role, u.created_at,
+      `SELECT u.user_id, u.full_name, u.email, u.phone, u.role, u.status, u.created_at,
               fp.profile_id, fp.district, fp.upazila, fp.land_size, fp.soil_type,
               fp.water_availability, fp.season, fp.budget, fp.has_pond, fp.pond_size,
               fp.existing_resources
