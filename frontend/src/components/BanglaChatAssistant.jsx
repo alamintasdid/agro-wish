@@ -32,7 +32,6 @@ export default function BanglaChatAssistant() {
   const [sending, setSending] = useState(false);
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
-  const [geminiStatus, setGeminiStatus] = useState({ checked: false, configured: false, model: 'gemini-2.5-flash' });
 
   const bottomRef = useRef(null);
 
@@ -63,17 +62,6 @@ export default function BanglaChatAssistant() {
 
   useEffect(() => {
     loadSessions();
-    const token = localStorage.getItem('agrowish_token');
-    if (token) {
-      fetch('/api/chat/status', { headers: { 'Authorization': `Bearer ${token}` } })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success) {
-            setGeminiStatus({ checked: true, configured: Boolean(d.gemini_configured), model: d.model || 'gemini-2.5-flash' });
-          }
-        })
-        .catch(() => {});
-    }
   }, []);
 
   useEffect(() => {
@@ -236,43 +224,21 @@ export default function BanglaChatAssistant() {
 
       {/* Main Chat Panel */}
       <section aria-labelledby="chat-heading" className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/80 shadow-xs flex flex-col min-h-[540px] max-h-[680px]">
-        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-emerald-600 text-white rounded-xl">
               <Bot className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
               <h2 id="chat-heading" className="text-base sm:text-lg font-bold text-slate-900">
-                বাংলা কৃষি সহায়ক চ্যাট (Gemini AI)
+                বাংলা কৃষি সহায়ক চ্যাট
               </h2>
               <p className="text-xs text-slate-500">
-                Google Gemini AI এবং BRRI, BARI, DAE-এর যাচাইকৃত কৃষি তথ্যভাণ্ডারভিত্তিক পরামর্শ
+                BRRI, BARI, DAE ও SRDI-এর যাচাইকৃত কৃষি তথ্যভাণ্ডারভিত্তিক নির্ভরযোগ্য উত্তর
               </p>
             </div>
           </div>
-
-          {geminiStatus.checked && (
-            <span
-              className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-full border ${
-                geminiStatus.configured
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              {geminiStatus.configured ? `Gemini AI সক্রিয় (${geminiStatus.model})` : 'Gemini API Key যুক্ত করা হয়নি'}
-            </span>
-          )}
         </div>
-
-        {geminiStatus.checked && !geminiStatus.configured && (
-          <div className="mx-5 mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              সরাসরি Gemini AI থেকে উত্তর পেতে <code className="font-mono font-bold">backend/.env</code> ফাইলে আপনার <code className="font-mono font-bold">GEMINI_API_KEY</code> যুক্ত করে সার্ভার রিস্টার্ট করুন।
-            </span>
-          </div>
-        )}
 
         {!localStorage.getItem('agrowish_token') && (
           <div className="mx-5 mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
@@ -348,7 +314,7 @@ export default function BanglaChatAssistant() {
             <div className="flex justify-start">
               <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 text-xs text-slate-500 flex items-center gap-2">
                 <div className="w-4 h-4 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                <span>{geminiStatus.configured ? 'Gemini AI উত্তর প্রস্তুত করছে...' : 'তথ্যভাণ্ডার অনুসন্ধান করা হচ্ছে...'}</span>
+                <span>তথ্যভাণ্ডার অনুসন্ধান করা হচ্ছে...</span>
               </div>
             </div>
           )}

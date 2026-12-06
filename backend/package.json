@@ -1,7 +1,7 @@
 {
   "name": "agrowish-backend",
   "version": "1.0.0",
-  "description": "agroWish Backend API - Authentication & Database Module (SE-331 Capstone Project)",
+  "description": "agroWish Backend API - Authentication & Database Module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -17,7 +17,7 @@
     "capstone",
     "bangladesh"
   ],
-  "author": "Most Tasnim Jahan Rifa (agroWish Member 2)",
+  "author": "agroWish Team",
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^2.4.3",

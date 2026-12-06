@@ -142,24 +142,36 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
     if (geminiKey) {
       const encodedKey = encodeURIComponent(geminiKey);
       const endpoints = [];
-      const glModels = [
+      const models = [...new Set([
         process.env.GEMINI_MODEL,
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
         'gemini-2.5-flash',
         'gemini-2.5-flash-lite',
         'gemini-2.0-flash'
-      ].filter(Boolean);
-      for (const model of [...new Set(glModels)]) {
-        endpoints.push({
-          label: `generativelanguage:${model}`,
-          url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`
-        });
-      }
+      ].filter(Boolean))];
+
+      const addGenerativeLanguageEndpoints = () => {
+        for (const model of models) {
+          endpoints.push({
+            label: `generativelanguage:${model}`,
+            url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodedKey}`
+          });
+        }
+      };
+
+      const addVertexEndpoints = () => {
+        for (const model of models) {
+          endpoints.push({
+            label: `vertex:${model}`,
+            url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodedKey}`
+          });
+        }
+      };
+
+      addGenerativeLanguageEndpoints();
       if (geminiKey.startsWith('AQ.')) {
-        const vertexModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-        endpoints.push({
-          label: `vertex:${vertexModel}`,
-          url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${vertexModel}:generateContent?key=${encodedKey}`
-        });
+        addVertexEndpoints();
       }
 
       for (const { label, url } of endpoints) {
@@ -188,7 +200,8 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
             break;
           }
           const errBody = await resp.text();
-          console.error('[Gemini API Error]', label, resp.status, errBody.replace(geminiKey, '***'));
+          const maskedErr = errBody.split(geminiKey).join('***').split(encodedKey).join('***');
+          console.error('[Gemini API Error]', label, resp.status, maskedErr);
           if (resp.status === 400 || resp.status === 403 || resp.status === 404) {
             unavailableEndpoints.add(label);
             break;
@@ -244,7 +257,7 @@ router.get('/status', (req, res) => {
   return res.status(200).json({
     success: true,
     gemini_configured: geminiConfigured,
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
   });
 });
 
@@ -287,7 +300,7 @@ router.get('/status', (req, res) => {
   return res.status(200).json({
     success: true,
     gemini_configured: geminiConfigured,
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
   });
 });
 

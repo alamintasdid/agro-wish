@@ -1,9 +1,5 @@
 /**
  * agroWish Backend - Master Crops Reference API
- * SE-331 Software Engineering Design Capstone Project
- * Member 1: Md Adnan Ul Islam (ID: 241-35-103) & Member 2: Most Tasnim Jahan Rifa
- * 
- * SRS Reference: Section 5 (FR-08, FR-26), Section 7.4 (ERD: crops, crop_varieties)
  */
 
 const express = require('express');
