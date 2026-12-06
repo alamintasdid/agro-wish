@@ -34,7 +34,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
 
   const [formData, setFormData] = useState({
     full_name: '',
-    identifier: '',
     email: '',
     phone: '',
     dob: '',

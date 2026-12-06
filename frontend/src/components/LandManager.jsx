@@ -1,5 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { Compass, Plus, Trash2, CheckCircle2, AlertCircle, Lock } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Compass,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  BarChart3,
+  Sprout,
+  Droplet,
+  Layers,
+  Calendar,
+  TrendingUp,
+  Info
+} from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 const SOIL_OPTIONS = [
@@ -23,8 +37,27 @@ const OWNERSHIP_OPTIONS = [
   { value: 'SHARECROP', bn: 'বর্গা চাষ', en: 'Sharecrop' }
 ];
 
+const SEASON_FILTERS = [
+  { value: 'ALL', bn: 'সব মৌসুম', en: 'All Seasons' },
+  { value: 'রবি', bn: 'রবি (শীতকালীন)', en: 'Rabi (Winter)' },
+  { value: 'খরিপ-১', bn: 'খরিপ-১ (গ্রীষ্ম)', en: 'Kharif-1 (Summer)' },
+  { value: 'খরিপ-২', bn: 'খরিপ-২ (বর্ষা)', en: 'Kharif-2 (Monsoon)' }
+];
+
+function getOptionLabel(options, value, lang) {
+  const found = options.find((o) => o.value === value);
+  if (!found) return value || '';
+  return lang === 'bn' ? found.bn : found.en;
+}
+
+function formatBDT(amount) {
+  const num = Number(amount) || 0;
+  return `৳${num.toLocaleString('en-US')}`;
+}
+
 /**
- * Multi-plot land manager supporting Bangladeshi measurement units.
+ * Multi-plot land manager supporting Bangladeshi measurement units
+ * and an automatic full crop cultivation suitability chart for saved plots.
  */
 export default function LandManager() {
   const { lang } = useLanguage();
@@ -32,7 +65,16 @@ export default function LandManager() {
 
   const [lands, setLands] = useState([]);
   const [conversions, setConversions] = useState({ decimal: 0, katha: 0, bigha: 0, acre: 0 });
+  const [cropChartData, setCropChartData] = useState({
+    total_plots: 0,
+    total_decimals: 0,
+    combined_crops: [],
+    plot_charts: []
+  });
+  const [selectedPlotId, setSelectedPlotId] = useState('ALL');
+  const [seasonFilter, setSeasonFilter] = useState('ALL');
   const [loading, setLoading] = useState(false);
+  const [chartLoading, setChartLoading] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
 
@@ -49,27 +91,70 @@ export default function LandManager() {
   const loadLands = async () => {
     if (!token) return;
     setLoading(true);
+    setChartLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/lands', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      const [landsRes, chartRes] = await Promise.all([
+        fetch('/api/lands', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/lands/crop-chart', { headers: { Authorization: `Bearer ${token}` } })
+      ]);
+
+      const data = await landsRes.json();
+      if (!landsRes.ok || !data.success) {
         throw new Error(data.message || 'জমির তথ্য লোড করা যায়নি।');
       }
-      setLands(data.lands || []);
+      const nextLands = data.lands || [];
+      setLands(nextLands);
       setConversions(data.conversions || { decimal: data.total_decimals || 0, katha: 0, bigha: 0, acre: 0 });
+
+      if (chartRes.ok) {
+        const chartJson = await chartRes.json();
+        if (chartJson.success) {
+          setCropChartData({
+            total_plots: chartJson.total_plots || 0,
+            total_decimals: chartJson.total_decimals || 0,
+            combined_crops: chartJson.combined_crops || [],
+            plot_charts: chartJson.plot_charts || []
+          });
+          setSelectedPlotId((prev) => {
+            if (prev === 'ALL') return 'ALL';
+            const stillExists = (chartJson.plot_charts || []).some((p) => String(p.land_id) === String(prev));
+            return stillExists ? prev : 'ALL';
+          });
+        }
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+      setChartLoading(false);
     }
   };
 
   useEffect(() => {
     loadLands();
   }, [token]);
+
+  const activePlotChart = useMemo(() => {
+    if (selectedPlotId === 'ALL') return null;
+    return (cropChartData.plot_charts || []).find((p) => String(p.land_id) === String(selectedPlotId)) || null;
+  }, [cropChartData.plot_charts, selectedPlotId]);
+
+  const displayedCrops = useMemo(() => {
+    const baseList = activePlotChart
+      ? activePlotChart.suitable_crops || []
+      : cropChartData.combined_crops || [];
+
+    if (seasonFilter === 'ALL') return baseList;
+    return baseList.filter(
+      (c) => Array.isArray(c.seasons) && (c.seasons.includes(seasonFilter) || c.seasons.includes('সারা বছর'))
+    );
+  }, [activePlotChart, cropChartData.combined_crops, seasonFilter]);
+
+  const maxChartRevenue = useMemo(() => {
+    if (displayedCrops.length === 0) return 1;
+    return Math.max(1, ...displayedCrops.map((c) => Math.max(c.est_revenue_avg || 0, c.est_cost || 0)));
+  }, [displayedCrops]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -321,29 +406,436 @@ export default function LandManager() {
               <div key={land.land_id} className="py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="font-bold text-sm text-slate-900 font-bangla">{land.plot_name}</div>
-                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
-                    <span className="font-semibold text-emerald-700">{land.area_decimals} শতক</span>
+                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5 font-bangla">
+                    <span className="font-semibold text-emerald-700">
+                      {land.area_decimals} {lang === 'bn' ? 'শতক' : 'Decimals'}
+                    </span>
                     <span>•</span>
-                    <span>{land.soil_type}</span>
+                    <span>{getOptionLabel(SOIL_OPTIONS, land.soil_type, lang)}</span>
                     <span>•</span>
-                    <span>{land.elevation_level}</span>
+                    <span>{getOptionLabel(ELEVATION_OPTIONS, land.elevation_level, lang)}</span>
                     <span>•</span>
-                    <span>{land.irrigation_facility ? 'সেচযুক্ত' : 'বৃষ্টি-নির্ভর'}</span>
+                    <span>{getOptionLabel(OWNERSHIP_OPTIONS, land.ownership_status, lang)}</span>
+                    <span>•</span>
+                    <span>
+                      {land.irrigation_facility
+                        ? (lang === 'bn' ? 'সেচযুক্ত' : 'Irrigated')
+                        : (lang === 'bn' ? 'বৃষ্টি-নির্ভর' : 'Rainfed')}
+                    </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(land.land_id)}
-                  className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                  aria-label="Delete plot"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlotId(String(land.land_id))}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer font-bangla border ${
+                      String(selectedPlotId) === String(land.land_id)
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'চার্ট দেখুন' : 'View Chart'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(land.land_id)}
+                    className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                    aria-label="Delete plot"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* Full Crop Suitability & Cultivation Chart based on Saved Plot Requirements */}
+      <section
+        aria-labelledby="land-crop-chart-heading"
+        className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
+                <BarChart3 className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <h3 id="land-crop-chart-heading" className="text-lg font-bold text-slate-900 font-bangla">
+                {lang === 'bn'
+                  ? 'সংরক্ষিত জমির জন্য চাষযোগ্য ফসলের পূর্ণাঙ্গ চার্ট'
+                  : 'Full Cultivable Crop Chart for Saved Land Requirements'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 font-bangla">
+              {lang === 'bn'
+                ? 'আপনার সংরক্ষিত প্লটের মাটির ধরন, জমির উচ্চতা, সেচ সুবিধা, মালিকানা ও জমির পরিমাণ অনুযায়ী BRRI/BARI/DAE মানদণ্ডভিত্তিক চাষযোগ্য ফসলের তালিকা ও লাভ-ক্ষতির চার্ট।'
+                : 'Suitable crops, certified BRRI/BARI varieties, estimated cost, and expected profit calculated from your saved land soil, elevation, irrigation, ownership, and area.'}
+            </p>
+          </div>
+
+          {lands.length > 0 && (
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl shrink-0 font-bangla">
+              <Sprout className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+              <span>
+                {lang === 'bn'
+                  ? `${displayedCrops.length}টি উপযোগী ফসল পাওয়া গেছে`
+                  : `${displayedCrops.length} Suitable Crops Found`}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {chartLoading ? (
+          <div className="py-10 text-center text-xs text-slate-500 font-bangla">
+            {lang === 'bn' ? 'জমির তথ্য অনুযায়ী ফসলের চার্ট তৈরি হচ্ছে...' : 'Generating crop suitability chart...'}
+          </div>
+        ) : lands.length === 0 ? (
+          <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+            <Sprout className="w-8 h-8 text-emerald-600/70 mx-auto" aria-hidden="true" />
+            <div className="text-sm font-bold text-slate-800 font-bangla">
+              {lang === 'bn'
+                ? 'চার্ট দেখতে কমপক্ষে একটি জমির প্লট সংরক্ষণ করুন'
+                : 'Save at least one land plot to view the cultivation chart'}
+            </div>
+            <p className="text-xs text-slate-500 max-w-lg mx-auto font-bangla">
+              {lang === 'bn'
+                ? 'উপরের ফরমে জমির পরিমাণ, মাটির ধরন, উচ্চতা ও সেচ সুবিধা দিয়ে "জমি সংরক্ষণ করুন" বাটনে ক্লিক করলেই ওই জমিতে কী কী চাষ করা যাবে তার পূর্ণাঙ্গ চার্ট এখানে চলে আসবে।'
+                : 'Enter your plot area, soil type, elevation, and irrigation above and click "Save Plot" to automatically generate the full crop suitability chart here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Plot Selector & Season Filter Controls */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              {/* Plot Pills */}
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'প্লট নির্বাচন' : 'Select Plot'}>
+                <button
+                  type="button"
+                  aria-pressed={selectedPlotId === 'ALL'}
+                  onClick={() => setSelectedPlotId('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                    selectedPlotId === 'ALL'
+                      ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {lang === 'bn'
+                    ? `সকল প্লট (${cropChartData.total_decimals} শতক)`
+                    : `All Plots (${cropChartData.total_decimals} Dec)`}
+                </button>
+                {(cropChartData.plot_charts || []).map((plot) => (
+                  <button
+                    key={plot.land_id}
+                    type="button"
+                    aria-pressed={String(selectedPlotId) === String(plot.land_id)}
+                    onClick={() => setSelectedPlotId(String(plot.land_id))}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                      String(selectedPlotId) === String(plot.land_id)
+                        ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {plot.plot_name} ({plot.area_decimals} {lang === 'bn' ? 'শতক' : 'Dec'})
+                  </button>
+                ))}
+              </div>
+
+              {/* Season Filter Pills */}
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'মৌসুম ফিল্টার' : 'Filter by Season'}>
+                {SEASON_FILTERS.map((sf) => (
+                  <button
+                    key={sf.value}
+                    type="button"
+                    aria-pressed={seasonFilter === sf.value}
+                    onClick={() => setSeasonFilter(sf.value)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla border ${
+                      seasonFilter === sf.value
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {lang === 'bn' ? sf.bn : sf.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Active Plot Saved Requirements Bar */}
+            {activePlotChart && (
+              <div className="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-100 text-xs font-bangla">
+                <span className="font-bold text-emerald-900">
+                  {lang === 'bn' ? 'নির্বাচিত প্লটের শর্তাবলি:' : 'Active Plot Requirements:'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-slate-700 font-semibold">
+                  <Compass className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  {activePlotChart.area_decimals} {lang === 'bn' ? 'শতক' : 'Decimals'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-slate-700 font-semibold">
+                  <Layers className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  {getOptionLabel(SOIL_OPTIONS, activePlotChart.soil_type, lang)}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-slate-700 font-semibold">
+                  <TrendingUp className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  {getOptionLabel(ELEVATION_OPTIONS, activePlotChart.elevation_level, lang)}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-slate-700 font-semibold">
+                  <Droplet className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  {activePlotChart.irrigation_facility
+                    ? (lang === 'bn' ? 'সেচ সুবিধা রয়েছে' : 'Irrigation Available')
+                    : (lang === 'bn' ? 'বৃষ্টি-নির্ভর (সেচ নেই)' : 'Rainfed (No Irrigation)')}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-slate-700 font-semibold">
+                  {getOptionLabel(OWNERSHIP_OPTIONS, activePlotChart.ownership_status, lang)}
+                </span>
+              </div>
+            )}
+
+            {displayedCrops.length === 0 ? (
+              <div className="p-6 text-center rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 font-bangla">
+                {lang === 'bn'
+                  ? 'নির্বাচিত মৌসুমে এই জমির শর্ত অনুযায়ী কোনো ফসল মেলেনি। অন্য মৌসুম বা "সব মৌসুম" নির্বাচন করে দেখুন।'
+                  : 'No matching crops for the selected season filter. Try selecting "All Seasons".'}
+              </div>
+            ) : (
+              <>
+                {/* Visual Comparison Bar Chart (Suitability % & Cost vs Expected Revenue) */}
+                <div className="p-5 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-slate-900 font-bangla">
+                      {lang === 'bn'
+                        ? 'ফসলভিত্তিক উপযোগিতা ও আনুমানিক খরচ বনাম সম্ভাব্য আয় চার্ট'
+                        : 'Crop Suitability & Estimated Cost vs. Expected Revenue Chart'}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 font-bangla">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 inline-block" />
+                        {lang === 'bn' ? 'সম্ভাব্য গড় আয় (৳)' : 'Est. Avg Revenue (৳)'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block" />
+                        {lang === 'bn' ? 'আনুমানিক খরচ (৳)' : 'Est. Cost (৳)'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {displayedCrops.map((crop) => {
+                      const revWidth = Math.max(8, Math.round(((crop.est_revenue_avg || 0) / maxChartRevenue) * 100));
+                      const costWidth = Math.max(6, Math.round(((crop.est_cost || 0) / maxChartRevenue) * 100));
+                      return (
+                        <div key={`bar-${crop.crop_id}`} className="bg-white p-3.5 rounded-xl border border-slate-200/80 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 font-bold text-slate-900 font-bangla">
+                              <span>{lang === 'bn' ? `${crop.name_bn} (${crop.name})` : `${crop.name} (${crop.name_bn})`}</span>
+                              <span
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                  crop.suitability_tier === 'HIGH'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : crop.suitability_tier === 'MEDIUM'
+                                    ? 'bg-teal-100 text-teal-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {crop.suitability_score}% • {lang === 'bn' ? crop.suitability_grade_bn : crop.suitability_grade_en}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-bold text-emerald-700 tabular-nums font-bangla">
+                              {lang === 'bn' ? 'নিট লাভ:' : 'Net Profit:'} {formatBDT(crop.est_profit_avg)} ({crop.roi_pct}% ROI)
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-2">
+                              <span className="w-16 text-[10px] font-semibold text-slate-500 font-bangla shrink-0">
+                                {lang === 'bn' ? 'সম্ভাব্য আয়' : 'Revenue'}
+                              </span>
+                              <div className="flex-1 bg-slate-100 rounded-full h-3 overflow-hidden">
+                                <div
+                                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-600 rounded-full transition-all duration-300"
+                                  style={{ width: `${revWidth}%` }}
+                                />
+                              </div>
+                              <span className="w-20 text-right text-[11px] font-bold text-slate-800 tabular-nums">
+                                {formatBDT(crop.est_revenue_avg)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="w-16 text-[10px] font-semibold text-slate-500 font-bangla shrink-0">
+                                {lang === 'bn' ? 'খরচ' : 'Cost'}
+                              </span>
+                              <div className="flex-1 bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                                <div
+                                  className="h-full bg-amber-500 rounded-full transition-all duration-300"
+                                  style={{ width: `${costWidth}%` }}
+                                />
+                              </div>
+                              <span className="w-20 text-right text-[11px] font-semibold text-slate-600 tabular-nums">
+                                {formatBDT(crop.est_cost)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Full Detailed Cultivation Chart Table */}
+                <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <caption className="sr-only">
+                      {lang === 'bn'
+                        ? 'সংরক্ষিত জমির জন্য চাষযোগ্য ফসলের পূর্ণাঙ্গ চার্ট'
+                        : 'Full cultivable crop suitability table for saved land plots'}
+                    </caption>
+                    <thead className="bg-emerald-900 text-white font-bangla">
+                      <tr>
+                        <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">
+                          {lang === 'bn' ? 'ফসল ও শ্রেণি' : 'Crop & Category'}
+                        </th>
+                        <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                          {lang === 'bn' ? 'মৌসুম' : 'Season'}
+                        </th>
+                        <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                          {lang === 'bn' ? 'উপযোগিতা' : 'Suitability'}
+                        </th>
+                        <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                          {lang === 'bn' ? 'উপযোগী জাত ও মেয়াদ' : 'Certified Varieties'}
+                        </th>
+                        <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap text-right">
+                          {lang === 'bn' ? 'আনুমানিক খরচ' : 'Est. Cost'}
+                        </th>
+                        <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap text-right">
+                          {lang === 'bn' ? 'সম্ভাব্য আয় ও নিট লাভ' : 'Est. Revenue & Profit'}
+                        </th>
+                        <th scope="col" className="py-3 px-4 font-bold min-w-[200px]">
+                          {lang === 'bn' ? 'জমির শর্তের সাথে সামঞ্জস্য' : 'Suitability Notes'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {displayedCrops.map((crop) => (
+                        <tr key={`row-${crop.crop_id}`} className="hover:bg-emerald-50/40 transition-colors align-top">
+                          <td className="py-3.5 px-4 font-bangla">
+                            <div className="font-bold text-slate-900 text-sm">
+                              {lang === 'bn' ? crop.name_bn : crop.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {lang === 'bn' ? crop.name : crop.name_bn}
+                            </div>
+                            <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              {crop.category}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3 font-bangla">
+                            <div className="flex flex-wrap gap-1">
+                              {(crop.seasons || []).map((s) => (
+                                <span
+                                  key={s}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px] whitespace-nowrap"
+                                >
+                                  <Calendar className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="text-[10px] text-slate-500 mt-1">
+                              {lang === 'bn' ? `সেচ চাহিদা: ${crop.water_need}` : `Water: ${crop.water_need}`}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3 font-bangla whitespace-nowrap">
+                            <div className="font-extrabold text-slate-900 tabular-nums">{crop.suitability_score}%</div>
+                            <div className="w-20 bg-slate-100 rounded-full h-1.5 mt-1 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  crop.suitability_tier === 'HIGH'
+                                    ? 'bg-emerald-600'
+                                    : crop.suitability_tier === 'MEDIUM'
+                                    ? 'bg-teal-500'
+                                    : 'bg-amber-500'
+                                }`}
+                                style={{ width: `${crop.suitability_score}%` }}
+                              />
+                            </div>
+                            <span
+                              className={`inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                crop.suitability_tier === 'HIGH'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : crop.suitability_tier === 'MEDIUM'
+                                  ? 'bg-teal-100 text-teal-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {lang === 'bn' ? crop.suitability_grade_bn : crop.suitability_grade_en}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-3 font-bangla">
+                            <ul className="space-y-1">
+                              {(crop.varieties || []).slice(0, 2).map((v) => (
+                                <li key={v.name} className="text-[11px] text-slate-700 leading-snug">
+                                  <span className="font-bold text-slate-900">
+                                    {lang === 'bn' ? v.name_bn : v.name}
+                                  </span>
+                                  <span className="text-slate-500"> ({v.duration})</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </td>
+
+                          <td className="py-3.5 px-3 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                            {formatBDT(crop.est_cost)}
+                          </td>
+
+                          <td className="py-3.5 px-3 text-right tabular-nums whitespace-nowrap font-bangla">
+                            <div className="font-bold text-slate-800">
+                              {formatBDT(crop.est_revenue_min)} – {formatBDT(crop.est_revenue_max)}
+                            </div>
+                            <div className="text-[11px] font-extrabold text-emerald-700 mt-0.5">
+                              {lang === 'bn' ? 'লাভ:' : 'Profit:'} {formatBDT(crop.est_profit_avg)}
+                            </div>
+                            <div className="text-[10px] font-semibold text-teal-700">
+                              ROI: {crop.roi_pct}%
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 font-bangla">
+                            <ul className="space-y-1 text-[11px] text-slate-600 leading-snug">
+                              {(lang === 'bn' ? crop.match_reasons_bn : crop.match_reasons_en || [])
+                                .slice(0, 3)
+                                .map((reason, idx) => (
+                                  <li key={idx} className="flex items-start gap-1.5">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                                    <span>{reason}</span>
+                                  </li>
+                                ))}
+                            </ul>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Advisory Footer Note */}
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600 font-bangla">
+                  <Info className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'এই চার্টের খরচ, ফলন ও সম্ভাব্য লাভ BRRI, BARI, BJRI ও DAE-এর আদর্শ মানদণ্ড অনুযায়ী আপনার সংরক্ষিত জমির আয়তন ও শর্তের ভিত্তিতে আনুমানিক হিসাব।'
+                      : 'Estimated cost, varieties, and expected profit are calculated from BRRI, BARI, BJRI, and DAE reference benchmarks scaled to your saved plot area and conditions.'}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -363,7 +363,22 @@ function handleInMemoryQuery(sql, params = []) {
 
   // 4. USERS: UPDATE
   if (upperSql.startsWith('UPDATE USERS')) {
-    return [{ affectedRows: 1 }];
+    const uid = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.users.findIndex((u) => u.user_id === uid);
+    if (idx !== -1) {
+      const setMatch = normSql.match(/SET\s+([\s\S]+?)\s+WHERE/i);
+      if (setMatch) {
+        let paramIdx = 0;
+        const assignRegex = /(\w+)\s*=\s*\?/g;
+        let m;
+        while ((m = assignRegex.exec(setMatch[1])) !== null && paramIdx < params.length - 1) {
+          const col = m[1].toLowerCase();
+          inMemoryStore.users[idx][col] = params[paramIdx++];
+        }
+      }
+      inMemoryStore.users[idx].updated_at = new Date();
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
   }
 
   // 5. FARMER_PROFILES
@@ -440,14 +455,34 @@ function handleInMemoryQuery(sql, params = []) {
     const newId = ++nextIdCounter;
     const newR = {
       resource_id: newId,
-      user_id: params[0],
-      resource_name: params[1],
-      resource_type: params[2],
-      quantity: params[3],
-      unit: params[4] || 'টি',
-      notes: params[5] || '',
-      created_at: new Date()
+      profile_id: null,
+      user_id: null,
+      resource_name: '',
+      resource_type: 'pond',
+      quantity: 1,
+      unit: 'টি',
+      notes: null,
+      created_at: new Date(),
+      updated_at: new Date()
     };
+
+    const colMatch = normSql.match(/INSERT INTO RESOURCES\s*\(([^)]+)\)/i);
+    if (colMatch) {
+      const cols = colMatch[1].split(',').map((c) => c.trim().toLowerCase());
+      cols.forEach((col, i) => {
+        if (i < params.length && Object.prototype.hasOwnProperty.call(newR, col)) {
+          newR[col] = col === 'user_id' ? parseInt(params[i], 10) : params[i];
+        }
+      });
+    } else {
+      newR.user_id = parseInt(params[0], 10);
+      newR.resource_name = params[1];
+      newR.resource_type = params[2];
+      newR.quantity = params[3];
+      newR.unit = params[4] || 'টি';
+      newR.notes = params[5] || '';
+    }
+
     inMemoryStore.resources.push(newR);
     return [{ insertId: newId, affectedRows: 1 }];
   }
@@ -757,6 +792,9 @@ async function ensureV2Schema(connection) {
     { table: 'users', column: 'dob', definition: 'DATE NULL' },
     { table: 'users', column: 'status', definition: "VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'" },
     { table: 'users', column: 'last_login', definition: 'TIMESTAMP NULL' },
+    { table: 'users', column: 'registered_with', definition: "ENUM('email', 'phone', 'both') NOT NULL DEFAULT 'email'" },
+    { table: 'users', column: 'blood_group', definition: "ENUM('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-') NULL DEFAULT NULL" },
+    { table: 'users', column: 'nationality', definition: 'VARCHAR(80) NULL DEFAULT NULL' },
     { table: 'farmer_profiles', column: 'land_unit', definition: "VARCHAR(20) NOT NULL DEFAULT 'decimal'" },
     { table: 'farmer_profiles', column: 'soil_ph', definition: 'DECIMAL(4,2) NULL' },
     { table: 'farmer_profiles', column: 'irrigation_type', definition: 'VARCHAR(100) NULL' },
