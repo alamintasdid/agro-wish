@@ -12,13 +12,7 @@ const { pool } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { logAudit } = require('../utils/auditLogger');
-const {
-  RFC_EMAIL_REGEX,
-  BD_PHONE_REGEX,
-  normalizeBdPhone,
-  validatePasswordStrength: validateStrongPassword,
-  getLockedFields
-} = require('../utils/validation');
+const { getLockedFields, normalizeBdPhone } = require('../utils/validation');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'agrowish_secret_key_jwt_2026';
 const JWT_EXPIRES_IN = '1d';
@@ -183,26 +177,27 @@ router.post('/register', authLimiter, async (req, res) => {
     const finalEmail = rawEmail || null;
     const finalPhone = rawPhone || null;
 
-    // 7. Insert record into users table
+    // 8. Insert record into users table
+    const registeredWith = (email && email.trim()) ? 'both' : 'phone';
     let newUserId;
     try {
       const [insertResult] = await pool.execute(
         'INSERT INTO users (full_name, email, phone, registered_with, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        [trimmedName, finalEmail, finalPhone, registeredWith, password_hash, assignedRole, cleanDob, 'ACTIVE']
+        [trimmedName, trimmedEmail, standardPhone, registeredWith, password_hash, assignedRole, cleanDob, 'ACTIVE']
       );
       newUserId = insertResult.insertId;
-    } catch {
+    } catch (insertErr) {
       try {
         const [insertResult2] = await pool.execute(
           'INSERT INTO users (full_name, email, phone, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [trimmedName, finalEmail, finalPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
+          [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
         );
         newUserId = insertResult2.insertId;
       } catch {
         // Fallback if dob, status, or registered_with columns are not yet present
         const [insertFallback] = await pool.execute(
           'INSERT INTO users (full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)',
-          [trimmedName, finalEmail, finalPhone, password_hash, assignedRole]
+          [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole]
         );
         newUserId = insertFallback.insertId;
       }
@@ -345,6 +340,8 @@ router.post('/login', authLimiter, async (req, res) => {
       // Ignore if last_login column is absent
     }
 
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
+
     // 4. Generate JWT
     const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
     const payload = {
@@ -358,6 +355,7 @@ router.post('/login', authLimiter, async (req, res) => {
     };
 
     const token = generateToken(payload);
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
 
     return res.status(200).json({
       success: true,
