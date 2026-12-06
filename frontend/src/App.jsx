@@ -42,7 +42,6 @@ import FarmingRoadmapView from './components/FarmingRoadmapView';
 import RecommendationHistory from './components/RecommendationHistory';
 import BanglaChatAssistant from './components/BanglaChatAssistant';
 import AdminDashboard from './components/AdminDashboard';
-import PersonalProfile from './components/PersonalProfile';
 
 export default function App() {
   const { lang, toggleLanguage, t } = useLanguage();
@@ -415,15 +414,6 @@ export default function App() {
                 const merged = { ...user, ...updatedUser };
                 setUser(merged);
                 localStorage.setItem('agrowish_user', JSON.stringify(merged));
-              }}
-            />
-          )}
-
-          {activeTab === 'personalProfile' && (
-            <PersonalProfile
-              onUserUpdated={(updatedUser) => {
-                setUser(updatedUser);
-                localStorage.setItem('agrowish_user', JSON.stringify(updatedUser));
               }}
             />
           )}
