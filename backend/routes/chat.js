@@ -91,13 +91,16 @@ function normalizeBanglaGreeting(text) {
 }
 
 /**
- * Attempts grounded synthesis via configured LLM (Gemini or OpenAI)
- * Returns null on missing key, non-agricultural query, or network/API failure to trigger FR-28/FR-35 fallback
+ * Attempts grounded synthesis via configured Gemini AI (primary) or OpenAI (secondary)
+ * Uses full farmer profile context + recent multi-turn chat history + verified knowledge docs.
  */
-async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfile = null) {
+async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfile = null, recentHistory = []) {
   const geminiKey = process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim();
   const openaiKey = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim();
-  if (!geminiKey && !openaiKey) return null;
+  if (!geminiKey && !openaiKey) {
+    console.warn('[Chat] GEMINI_API_KEY is not configured in backend/.env — using offline fallback.');
+    return null;
+  }
 
   const hasDocs = Array.isArray(matchedDocs) && matchedDocs.length > 0;
   const contextBlock = hasDocs
@@ -106,17 +109,31 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
         .join('\n\n')
     : 'সরাসরি মিল থাকা কোনো নথি পাওয়া যায়নি।';
 
-  const profileLine = farmProfile
-    ? `কৃষকের খামার তথ্য: জেলা ${farmProfile.district || 'অনির্দিষ্ট'}, জমি ${farmProfile.land_size || 0} শতক, মাটি ${farmProfile.soil_type || 'দোআঁশ'}, মৌসুম ${farmProfile.season || 'রবি'}।`
+  const profileLine = farmProfile && farmProfile.district
+    ? `কৃষকের খামার তথ্য: জেলা ${farmProfile.district}${farmProfile.upazila ? `, উপজেলা ${farmProfile.upazila}` : ''}, জমি ${farmProfile.land_size || 0} শতক, মাটি ${farmProfile.soil_type || 'দোআঁশ'}, পানির প্রাপ্যতা ${farmProfile.water_availability || 'মাঝারি'}, মৌসুম ${farmProfile.season || 'রবি'}, বাজেট ${farmProfile.budget || 0} টাকা${farmProfile.farming_goal ? `, লক্ষ্য: ${farmProfile.farming_goal}` : ''}।`
     : '';
 
   const systemPrompt =
-    'আপনি "agroWish" কৃষি সহায়ক এআই। আপনি বাংলা, ইংরেজি এবং বাংলিশ (Banglish—যেমন "december month e ki ki cas kora jay") সব ধরনের প্রশ্ন বুঝতে পারেন।\n' +
-    '১. ভাষার নিয়ম: ব্যবহারকারী ইংরেজিতে প্রশ্ন করলে স্পষ্ট ও ভদ্র ইংরেজিতে (English) উত্তর দিন। ব্যবহারকারী বাংলা বা বাংলিশে (Banglish) প্রশ্ন করলে সহজ, স্পষ্ট ও বিনয়ী বাংলায় উত্তর দিন এবং বাংলায় সম্ভাষণ জানানোর সময় সর্বদা "আসসালামু আলাইকুম" ব্যবহার করুন (কখনোই "নমস্কার" বা "নমস্কার!" ব্যবহার করবেন না)।\n' +
-    '২. নিচে প্রদত্ত যাচাইকৃত কৃষি তথ্যভাণ্ডারের (তথ্যভাণ্ডার) তথ্য প্রাসঙ্গিক হলে অগ্রাধিকার দিয়ে ব্যবহার করুন এবং উত্তরের শেষে প্রদত্ত উৎস উল্লেখ করুন।\n' +
-    '৩. যদি প্রশ্নটি বাংলাদেশের কৃষি, মৌসুমি চাষাবাদ (যেমন কোন মাসে কী চাষ করা যায়), বাগান, ফসল, সবজি, পোকামাকড়, রোগবালাই, মাটি, সার, সেচ, মাছ/পোল্ট্রি/গবাদিপশু পালন, সাধারণ সম্ভাষণ (Hello/হ্যালো/সালাম) কিংবা agroWish কীভাবে সাহায্য করতে পারে সে সংক্রান্ত হয় কিন্তু তথ্যভাণ্ডারে সরাসরি না থাকে, তবে বাংলাদেশ কৃষি সম্প্রসারণ অধিদপ্তর (DAE), BARI ও BRRI-এর প্রচলিত বৈজ্ঞানিক ও সমন্বিত বালাই ব্যবস্থাপনা (IPM) অনুসারে সঠিক ও নিরাপদ পরামর্শ দিন, রাসায়নিক বালাইনাশকের নির্দিষ্ট মাত্রার ক্ষেত্রে স্থানীয় উপজেলা কৃষি কর্মকর্তার পরামর্শ নিতে বলুন এবং শেষে তথ্যসূত্র হিসেবে "বাংলাদেশ কৃষি সম্প্রসারণ নির্দেশিকা (DAE/BARI মানদণ্ড)" (বা ইংরেজি উত্তরে "Source: Bangladesh DAE/BARI Agricultural Guidelines") উল্লেখ করুন।\n' +
-    '৪. শুধুমাত্র একদম অর্থহীন এলোমেলো অক্ষর বা কৃষি/খামার/সম্ভাষণের সাথে সম্পূর্ণ সম্পর্কহীন বিষয় (যেমন: রাজনীতি, সিনেমা, প্রোগ্রামিং, খেলাধুলা) হলে কেবলমাত্র NON_AGRI_QUERY লিখুন। সাধারণ সম্ভাষণ বা মৌসুমি ফসল সংক্রান্ত কোনো প্রশ্নে কখনোই NON_AGRI_QUERY লিখবেন না।';
-  const userPrompt = `${profileLine}\n\nতথ্যভাণ্ডার:\n${contextBlock}\n\nকৃষকের প্রশ্ন: ${question}`;
+    'আপনি "agroWish" কৃষি সহায়ক এআই (Google Gemini চালিত)। আপনি বাংলা, ইংরেজি এবং বাংলিশ (Banglish—যেমন "amr ekhn ki fosol kora uchit" বা "december month e ki ki cas kora jay") সব ধরনের প্রশ্ন নিখুঁতভাবে বুঝতে পারেন।\n' +
+    '১. ভাষার নিয়ম: ব্যবহারকারী ইংরেজিতে প্রশ্ন করলে স্পষ্ট ও ভদ্র ইংরেজিতে (English) উত্তর দিন। ব্যবহারকারী বাংলা বা বাংলিশে (Banglish) প্রশ্ন করলে সহজ, স্পষ্ট, বাস্তবসম্মত ও বিনয়ী বাংলায় উত্তর দিন এবং বাংলায় সম্ভাষণ জানানোর সময় সর্বদা "আসসালামু আলাইকুম" ব্যবহার করুন (কখনোই "নমস্কার" ব্যবহার করবেন না)।\n' +
+    '২. নিচে প্রদত্ত কৃষকের খামার তথ্য (যদি থাকে) এবং যাচাইকৃত কৃষি তথ্যভাণ্ডারের তথ্য প্রাসঙ্গিক হলে অগ্রাধিকার দিয়ে ব্যবহার করুন এবং উত্তরের শেষে প্রদত্ত উৎস উল্লেখ করুন।\n' +
+    '৩. যদি প্রশ্নটি বাংলাদেশের কৃষি, কোন মৌসুমে/মাসে কী ফসল করা উচিত, বাগান, ফসল, সবজি, পোকামাকড়, রোগবালাই, মাটি, সার, সেচ, মাছ/পোল্ট্রি/গবাদিপশু পালন, কৃষি বাজার/লাভ-ক্ষতি, সাধারণ সম্ভাষণ কিংবা agroWish কীভাবে সাহায্য করতে পারে সে সংক্রান্ত হয়, তবে বাংলাদেশ কৃষি সম্প্রসারণ অধিদপ্তর (DAE), BARI ও BRRI-এর প্রচলিত বৈজ্ঞানিক ও সমন্বিত বালাই ব্যবস্থাপনা (IPM) অনুসারে বিস্তারিত, ব্যবহারযোগ্য ও নিরাপদ পরামর্শ দিন। রাসায়নিক বালাইনাশকের নির্দিষ্ট মাত্রার ক্ষেত্রে স্থানীয় উপজেলা কৃষি কর্মকর্তার পরামর্শ নিতে বলুন।\n' +
+    '৪. শুধুমাত্র একদম অর্থহীন এলোমেলো অক্ষর বা কৃষি/খামার/সম্ভাষণের সাথে সম্পূর্ণ সম্পর্কহীন বিষয় (যেমন: রাজনীতি, সিনেমা, প্রোগ্রামিং, খেলাধুলা) হলে কেবলমাত্র NON_AGRI_QUERY লিখুন। কৃষি, ফসল বা সাধারণ সম্ভাষণ সংক্রান্ত কোনো প্রশ্নে কখনোই NON_AGRI_QUERY লিখবেন না।';
+
+  const userPrompt = `${profileLine ? `${profileLine}\n\n` : ''}${hasDocs ? `যাচাইকৃত কৃষি তথ্যভাণ্ডার:\n${contextBlock}\n\n` : ''}কৃষকের প্রশ্ন: ${question}`;
+
+  // Build multi-turn Gemini contents from recent history + current prompt
+  const geminiContents = [];
+  if (Array.isArray(recentHistory) && recentHistory.length > 0) {
+    for (const msg of recentHistory) {
+      if (!msg?.message_text) continue;
+      geminiContents.push({
+        role: msg.sender === 'USER' ? 'user' : 'model',
+        parts: [{ text: String(msg.message_text).slice(0, 1200) }]
+      });
+    }
+  }
+  geminiContents.push({ role: 'user', parts: [{ text: userPrompt }] });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -125,7 +142,12 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
     if (geminiKey) {
       const encodedKey = encodeURIComponent(geminiKey);
       const endpoints = [];
-      const glModels = [process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean);
+      const glModels = [
+        process.env.GEMINI_MODEL,
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash'
+      ].filter(Boolean);
       for (const model of [...new Set(glModels)]) {
         endpoints.push({
           label: `generativelanguage:${model}`,
@@ -149,8 +171,8 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
             signal: controller.signal,
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-              generationConfig: { temperature: 0.2, maxOutputTokens: 2048 }
+              contents: geminiContents,
+              generationConfig: { temperature: 0.35, maxOutputTokens: 2048 }
             })
           });
           if (resp.ok) {
@@ -167,7 +189,7 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
           }
           const errBody = await resp.text();
           console.error('[Gemini API Error]', label, resp.status, errBody.replace(geminiKey, '***'));
-          if (resp.status === 403 || resp.status === 404) {
+          if (resp.status === 400 || resp.status === 403 || resp.status === 404) {
             unavailableEndpoints.add(label);
             break;
           }
@@ -214,6 +236,19 @@ async function generateGroundedLlmResponse(question, matchedDocs = [], farmProfi
 }
 
 /**
+ * GET /api/chat/status
+ * Reports whether Gemini AI is configured and active for the chat assistant
+ */
+router.get('/status', (req, res) => {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  return res.status(200).json({
+    success: true,
+    gemini_configured: geminiConfigured,
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+  });
+});
+
+/**
  * GET /api/chat/sessions
  * FR-18, FR-27: List authenticated farmer's chat sessions
  */
@@ -241,6 +276,19 @@ router.get('/sessions', async (req, res) => {
     console.error('[GET /api/chat/sessions Error]', error);
     return res.status(500).json({ success: false, message: 'চ্যাট সেশন লোড করতে সমস্যা হয়েছে।' });
   }
+});
+
+/**
+ * GET /api/chat/status
+ * Reports whether Gemini AI is configured and active for the chat assistant
+ */
+router.get('/status', (req, res) => {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  return res.status(200).json({
+    success: true,
+    gemini_configured: geminiConfigured,
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+  });
 });
 
 /**
@@ -329,9 +377,28 @@ router.post('/message', async (req, res) => {
       [activeSessionId, cleanMessage]
     );
 
+    // Fetch recent conversation history (last 6 messages before this one) for multi-turn Gemini context
+    let recentHistory = [];
+    try {
+      const [histRows] = await pool.execute(
+        `SELECT sender, message_text
+         FROM chat_messages
+         WHERE session_id = ? AND message_id < ?
+         ORDER BY message_id DESC
+         LIMIT 6`,
+        [activeSessionId, userMsgInsert.insertId]
+      );
+      recentHistory = histRows.reverse();
+    } catch {
+      recentHistory = [];
+    }
+
     // Fetch farmer profile context for FR-19
     const [profileRows] = await pool.execute(
-      'SELECT district, land_size, soil_type, season FROM farmer_profiles WHERE user_id = ? LIMIT 1',
+      `SELECT district, upazila, land_size, soil_type, water_availability, season, budget, farming_goal
+       FROM farmer_profiles
+       WHERE user_id = ?
+       LIMIT 1`,
       [userId]
     );
     const farmProfile = profileRows[0] || null;
@@ -350,7 +417,7 @@ router.post('/message', async (req, res) => {
       sourceTitle = topDoc.title;
       sourceOrg = topDoc.source;
 
-      const llmReply = await generateGroundedLlmResponse(cleanMessage, matchedDocs, farmProfile);
+      const llmReply = await generateGroundedLlmResponse(cleanMessage, matchedDocs, farmProfile, recentHistory);
       if (llmReply) {
         replyText = llmReply;
         usedLlm = true;
@@ -368,15 +435,15 @@ router.post('/message', async (req, res) => {
       }
     } else {
       const llmReply = isEligibleForLlm(cleanMessage)
-        ? await generateGroundedLlmResponse(cleanMessage, [], farmProfile)
+        ? await generateGroundedLlmResponse(cleanMessage, [], farmProfile, recentHistory)
         : null;
 
       if (llmReply) {
         replyText = llmReply;
         usedLlm = true;
         isFallback = false;
-        sourceTitle = 'সমন্বিত কৃষি পরামর্শ (DAE / BARI মানদণ্ড)';
-        sourceOrg = 'agroWish AI (উপজেলা কৃষি কর্মকর্তার পরামর্শে যাচাইযোগ্য)';
+        sourceTitle = 'Gemini AI কৃষি সহায়ক (DAE / BARI মানদণ্ড)';
+        sourceOrg = 'Google Gemini AI + agroWish';
       } else {
         // FR-35: No match safe fallback
         isFallback = true;
