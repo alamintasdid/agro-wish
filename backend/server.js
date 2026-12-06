@@ -132,22 +132,53 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Express Server on PORT 5000 and test DB connection pool
-const server = app.listen(PORT, async () => {
-  console.log('================================================================');
-  console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
-  console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
-  console.log('================================================================');
-  
-  // Test database connection automatically on boot
-  await testConnection();
-});
+// Start Express Server on PORT and test DB connection pool
+let server;
+let listenRetries = 0;
 
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
+function startServer() {
+  server = app.listen(PORT, async () => {
+    console.log('================================================================');
+    console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
+    console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
+    console.log('================================================================');
+
+    // Test database connection automatically on boot
+    await testConnection();
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      if (listenRetries < 5) {
+        listenRetries += 1;
+        setTimeout(startServer, 350);
+        return;
+      }
+      console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
+      process.exit(1);
+    }
+    console.error('[Server Error]', err);
     process.exit(1);
+  });
+}
+
+startServer();
+
+function shutdownGracefully(signal) {
+  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+  if (!server) {
+    process.exit(0);
+    return;
   }
-  console.error('[Server Error]', err);
-  process.exit(1);
-});
+  if (typeof server.closeAllConnections === 'function') {
+    server.closeAllConnections();
+  }
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 500).unref();
+}
+
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+process.on('SIGBREAK', () => shutdownGracefully('SIGBREAK'));
