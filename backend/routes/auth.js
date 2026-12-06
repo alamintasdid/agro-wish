@@ -332,8 +332,6 @@ router.post('/login', authLimiter, async (req, res) => {
     };
 
     const token = generateToken(payload);
-    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
-
     return res.status(200).json({
       success: true,
       message: 'লগইন সফল হয়েছে!',

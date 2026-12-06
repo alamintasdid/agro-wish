@@ -32,6 +32,7 @@ import {
 import { useLanguage } from './i18n/LanguageContext';
 import AuthModal from './components/AuthModal';
 import FarmProfileForm from './components/FarmProfileForm';
+import PersonalProfile from './components/PersonalProfile';
 import LandManager from './components/LandManager';
 import ResourceManager from './components/ResourceManager';
 import MixedCroppingView from './components/MixedCroppingView';
@@ -244,7 +245,7 @@ export default function App() {
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   <button
                     type="button"
@@ -373,6 +374,15 @@ export default function App() {
 
           {activeTab === 'profileForm' && (
             <FarmProfileForm onProfileSaved={handleProfileSaved} />
+          )}
+
+          {activeTab === 'personalProfile' && (
+            <PersonalProfile
+              onUserUpdated={(updatedUser) => {
+                setUser(updatedUser);
+                localStorage.setItem('agrowish_user', JSON.stringify(updatedUser));
+              }}
+            />
           )}
 
           {activeTab === 'lands' && (
