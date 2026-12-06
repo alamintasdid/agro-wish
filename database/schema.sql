@@ -1,7 +1,5 @@
 -- =====================================================================
 -- agroWish - Smart Agricultural Decision Support System
--- Course: SE-331 Software Engineering Design Capstone Project
--- Module: Database Schema & Authentication (Member 2: Most Tasnim Jahan Rifa)
 -- Database Engine: MySQL 8.0+ / MariaDB
 -- Default Character Set: utf8mb4 (Full Unicode & Bangla script support)
 -- =====================================================================

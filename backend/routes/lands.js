@@ -44,15 +44,18 @@ const CROP_ELEVATION_PREFS = {
 
 const ELEVATION_LABELS = {
   HIGH: { bn: 'উঁচু জমি', en: 'High Land' },
+  HIGH_LAND: { bn: 'উঁচু জমি', en: 'High Land' },
   MEDIUM_HIGH: { bn: 'মাঝারি উঁচু', en: 'Medium High' },
   MEDIUM_LOW: { bn: 'মাঝারি নিচু', en: 'Medium Low' },
-  LOW: { bn: 'নিচু জমি', en: 'Low Land' }
+  LOW: { bn: 'নিচু জমি', en: 'Low Land' },
+  LOW_LAND: { bn: 'নিচু জমি', en: 'Low Land' }
 };
 
 function evaluatePlotCrops(land) {
   const area = Math.max(0.1, parseFloat(land.area_decimals) || 0);
   const soilKey = String(land.soil_type || 'LOAMY').toUpperCase();
-  const elevKey = String(land.elevation_level || 'MEDIUM_HIGH').toUpperCase();
+  const rawElev = String(land.elevation_level || 'MEDIUM_HIGH').toUpperCase();
+  const elevKey = rawElev === 'HIGH_LAND' ? 'HIGH' : (rawElev === 'LOW_LAND' ? 'LOW' : rawElev);
   const hasIrrigation = !(
     land.irrigation_facility === false ||
     land.irrigation_facility === 0 ||
@@ -133,7 +136,7 @@ function evaluatePlotCrops(land) {
 
     // 4. Ownership / cashflow alignment bonus (5 pts)
     const isFastCashCrop = [4, 5, 6, 9, 10].includes(crop.crop_id);
-    if ((ownershipKey === 'LEASED' || ownershipKey === 'SHARECROP') && isFastCashCrop) {
+    if ((ownershipKey === 'LEASED' || ownershipKey === 'SHARECROP' || ownershipKey === 'SHARED') && isFastCashCrop) {
       score += 5;
       reasonsBn.push(
         ownershipKey === 'LEASED'

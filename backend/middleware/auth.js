@@ -1,9 +1,5 @@
 /**
  * agroWish Backend - Protected Authentication Middleware
- * SE-331 Software Engineering Design Capstone Project
- * Member 2: Most Tasnim Jahan Rifa (ID: 241-35-116)
- * 
- * SRS Reference: Section 5 (FR-01, FR-02), Section 6 (NFR-04)
  */
 
 const jwt = require('jsonwebtoken');

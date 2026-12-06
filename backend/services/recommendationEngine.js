@@ -1,14 +1,5 @@
 /**
  * agroWish Backend - AI Crop Recommendation & Agricultural Decision Engine
- * SE-331 Software Engineering Design Capstone Project
- * 
- * SRS Reference:
- * - Section 5: FR-08 (Crop Recommendation), FR-09 (Variety Recommendation), FR-10 (Season/Weather Context),
- *              FR-11 (Resource-Based Planning), FR-12 (Integrated Farming), FR-13 (Waste-to-Value),
- *              FR-14 (Cost Estimation), FR-15 (Return Comparison), FR-16 (Budget Filtering),
- *              FR-17 (Bangla Display), FR-19 (Explanation), FR-21 (Uncertainty Notice),
- *              FR-22 (Expert Verification Notice), FR-23 (Alternatives), FR-30 (Processing Status)
- * - Section 6: NFR-06 (AI Quality & Grounded Heuristics)
  */
 
 const { calculateResourceNutrientEquivalents } = require('../utils/resourceCalculator');
