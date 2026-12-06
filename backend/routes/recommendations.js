@@ -1,5 +1,10 @@
 /**
  * agroWish Backend - Crop Recommendation Engine, History, Feedback & Cost Breakdown API
+ * SE-331 Software Engineering Design Capstone Project
+ * 
+ * SRS Reference:
+ * - Section 5: FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16,
+ *              FR-21, FR-22, FR-23, FR-24, FR-27, FR-32, FR-34, FR-35
  */
 
 const express = require('express');

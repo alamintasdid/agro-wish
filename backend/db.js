@@ -377,12 +377,6 @@ function handleInMemoryQuery(sql, params = []) {
       return [user ? [user] : []];
     }
 
-    if (upperSql.includes('WHERE PHONE = ?')) {
-      const targetPhone = String(params[0] || '');
-      const matched = inMemoryStore.users.filter((u) => u.phone === targetPhone);
-      return [matched];
-    }
-
     if (upperSql.includes('WHERE USER_ID = ?') || upperSql.includes('WHERE U.USER_ID = ?')) {
       const uid = parseInt(params[0], 10);
       const user = inMemoryStore.users.find((u) => u.user_id === uid);

@@ -1,5 +1,10 @@
 /**
  * agroWish Backend - Central API Server Entry Point
+ * SE-331 Software Engineering Design Capstone Project
+ * Member 2: Most Tasnim Jahan Rifa (ID: 241-35-116)
+ * Lead: Backend and Data Engineering Lead
+ * 
+ * SRS Reference: Section 2.2, Section 5 (FR-01, FR-02), Section 6 (NFR-04)
  */
 
 const express = require('express');
@@ -67,8 +72,13 @@ app.use((req, res, next) => {
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: 'ONLINE',
-    project: 'agroWish',
+    project: 'agroWish (SE-331 Capstone Project)',
     database_mode: typeof getDatabaseMode === 'function' ? getDatabaseMode() : 'ONLINE',
+    modules: [
+      { id: 'M1', lead: 'Md Adnan Ul Islam (241-35-103)', role: 'AI & Algorithm Lead', features: 'Crop Recommendation & Cost Breakdown Engine' },
+      { id: 'M2', lead: 'Most Tasnim Jahan Rifa (241-35-116)', role: 'Backend & Data Lead', features: 'Authentication & Database Schema' },
+      { id: 'M3', lead: 'Tasdid Al Amin (241-35-108)', role: 'Frontend & Usability Lead', features: 'Farm Profile Form & Bangla UI' }
+    ],
     endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/lands', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
     port: PORT,
     timestamp: new Date().toISOString()
@@ -91,8 +101,9 @@ app.get('/', (req, res) => {
   res.send(`
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; text-align: center; padding: 60px 20px;">
       <h1 style="color: #059669; font-size: 2rem;">🌱 agroWish API Server</h1>
-      <p style="color: #475569; font-size: 1.1rem;">Smart Agricultural Decision Support Platform</p>
+      <p style="color: #475569; font-size: 1.1rem;">SE-331 Software Engineering Design Capstone Project</p>
       <div style="display: inline-block; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 15px 25px; margin-top: 20px; text-align: left;">
+        <p style="margin: 4px 0; color: #065f46;"><strong>Lead:</strong> Most Tasnim Jahan Rifa (ID: 241-35-116)</p>
         <p style="margin: 4px 0; color: #065f46;"><strong>Port:</strong> ${PORT}</p>
         <p style="margin: 4px 0; color: #065f46;"><strong>Auth API:</strong> <code>/api/auth/register</code>, <code>/api/auth/login</code>, <code>/api/auth/me</code></p>
       </div>
@@ -121,51 +132,22 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Express Server on PORT and test DB connection pool
-let server;
-let listenRetries = 0;
+// Start Express Server on PORT 5000 and test DB connection pool
+const server = app.listen(PORT, async () => {
+  console.log('================================================================');
+  console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
+  console.log(`📘 SE-331 Capstone Project | Lead: Most Tasnim Jahan Rifa (241-35-116)`);
+  console.log('================================================================');
+  
+  // Test database connection automatically on boot
+  await testConnection();
+});
 
-function startServer() {
-  server = app.listen(PORT, async () => {
-    console.log('================================================================');
-    console.log(`🌾 agroWish API Server is listening on http://localhost:${PORT}`);
-    console.log('================================================================');
-
-    // Test database connection automatically on boot
-    await testConnection();
-  });
-
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      if (listenRetries < 3) {
-        listenRetries += 1;
-        setTimeout(startServer, 350);
-        return;
-      }
-      console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
-      process.exit(1);
-    }
-    console.error('[Server Error]', err);
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[Server Error] Port ${PORT} is already in use. Stop the existing backend process or set a different PORT in backend/.env.`);
     process.exit(1);
-  });
-}
-
-startServer();
-
-function shutdownGracefully(signal) {
-  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
-  if (!server) {
-    process.exit(0);
-    return;
   }
-  if (typeof server.closeAllConnections === 'function') {
-    server.closeAllConnections();
-  }
-  server.close(() => {
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(0), 500).unref();
-}
-
-process.on('SIGINT', () => shutdownGracefully('SIGINT'));
-process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+  console.error('[Server Error]', err);
+  process.exit(1);
+});
