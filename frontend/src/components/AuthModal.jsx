@@ -1,49 +1,32 @@
 /**
- * agroWish Frontend - Bangla Agricultural Auth Modal
- * Supports:
- * - Registration with EITHER Email OR 11-digit BD Phone (or optionally both)
- * - Login with single "Email or Phone" input
- * - Strong password policy (8+ chars, >=1 number, >=1 special char) with live rule checklist
+ * agroWish Frontend - Bilingual Agricultural Auth Modal
+ * Supports Farmer Registration with Date of Birth & Phone,
+ * Login with Phone/Email, and Dedicated Admin Authentication.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sprout,
   Mail,
   Lock,
   User,
   Phone,
+  Calendar,
   Eye,
   EyeOff,
   ArrowRight,
   CheckCircle2,
-  Circle,
   AlertCircle,
   Tractor,
   ShieldCheck,
   X
 } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 
-const RFC_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-const BD_PHONE_REGEX = /^01[3-9]\d{8}$/;
-
-function normalizeBdPhone(raw) {
-  let cleaned = String(raw || '').replace(/[\s\-()]+/g, '');
-  if (cleaned.startsWith('+8801')) cleaned = '0' + cleaned.slice(4);
-  else if (cleaned.startsWith('8801')) cleaned = '0' + cleaned.slice(3);
-  return cleaned;
-}
-
-function getPasswordChecks(pwd = '') {
-  return {
-    minLength: pwd.length >= 8,
-    hasNumber: /[0-9]/.test(pwd),
-    hasSpecial: /[^A-Za-z0-9\s]/.test(pwd)
-  };
-}
-
-export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
+export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdminMode = false }) {
+  const { lang, t } = useLanguage();
   const [isLogin, setIsLogin] = useState(true);
+  const [isAdminMode, setIsAdminMode] = useState(initialAdminMode);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -54,645 +37,360 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     identifier: '',
     email: '',
     phone: '',
+    dob: '',
     password: '',
     confirmPassword: '',
-    role: 'FARMER'
+    identifier: '' // can be phone or email for login
   });
 
   const [touched, setTouched] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
-  const pwdChecks = getPasswordChecks(formData.password);
-  const allPwdRulesMet = pwdChecks.minLength && pwdChecks.hasNumber && pwdChecks.hasSpecial;
-
-  const validateField = (name, value, allValues = formData) => {
-    let error = '';
-
-    if (isLogin) {
-      if (name === 'identifier') {
-        const trimmed = String(value || '').trim();
-        if (!trimmed) {
-          error = 'ইমেইল অথবা ১১ ডিজিটের মোবাইল নম্বর দিন';
-        } else if (trimmed.includes('@')) {
-          if (!RFC_EMAIL_REGEX.test(trimmed.toLowerCase())) {
-            error = 'সঠিক ইমেইল ঠিকানা দিন (যেমন: farmer@example.com)';
-          }
-        } else {
-          const normPhone = normalizeBdPhone(trimmed);
-          if (!BD_PHONE_REGEX.test(normPhone)) {
-            error = 'সঠিক ইমেইল অথবা ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)';
-          }
-        }
-      }
-
-      if (name === 'password') {
-        if (!value) {
-          error = 'পাসওয়ার্ড প্রদান করুন';
-        }
-      }
-      return error;
-    }
-
-    // Registration validation
-    if (name === 'full_name') {
-      const trimmed = String(value || '').trim();
-      if (!trimmed) {
-        error = 'অনুগ্রহ করে আপনার সম্পূর্ণ নাম লিখুন';
-      } else if (trimmed.length < 2) {
-        error = 'পূর্ণ নাম কমপক্ষে ২ অক্ষরের হতে হবে';
-      }
-    }
-
-    if (name === 'email') {
-      const cleanEmail = String(value || '').trim();
-      if (cleanEmail && !RFC_EMAIL_REGEX.test(cleanEmail)) {
-        error = 'সঠিক ইমেইল ঠিকানা দিন (যেমন: farmer@example.com)';
-      }
-    }
-
-    if (name === 'phone') {
-      const cleanPhone = normalizeBdPhone(value);
-      if (cleanPhone && !BD_PHONE_REGEX.test(cleanPhone)) {
-        error = 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)';
-      }
-    }
-
-    if (name === 'password') {
-      if (!value) {
-        error = 'পাসওয়ার্ড প্রদান করুন';
-      } else {
-        const checks = getPasswordChecks(value);
-        if (!checks.minLength || !checks.hasNumber || !checks.hasSpecial) {
-          error = 'পাসওয়ার্ডে উপরের সবগুলো নিরাপত্তা শর্ত পূরণ করতে হবে';
-        }
-      }
-    }
-
-    if (name === 'confirmPassword') {
-      if (!value) {
-        error = 'পাসওয়ার্ড পুনরায় লিখুন';
-      } else if (value !== allValues.password) {
-        error = 'পাসওয়ার্ড মেলেনি (উভয় পাসওয়ার্ড একই হতে হবে)';
-      }
-    }
-
-    return error;
-  };
+  const BD_PHONE_REGEX = /^(?:\+8801|01)[3-9]\d{8}$/;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    const updatedValues = { ...formData, [name]: value };
-    setFormData(updatedValues);
-
-    // Only update visible error if the field has already been blurred/submitted
-    if (touched[name]) {
-      const error = validateField(name, value, updatedValues);
-      setFieldErrors((prev) => ({ ...prev, [name]: error }));
-    }
-    // Re-sync confirmPassword error if password changes after confirm was touched
-    if (!isLogin && name === 'password' && touched.confirmPassword) {
-      const confirmErr = validateField('confirmPassword', updatedValues.confirmPassword, updatedValues);
-      setFieldErrors((prev) => ({ ...prev, confirmPassword: confirmErr }));
-    }
-    if (!isLogin && (name === 'email' || name === 'phone')) {
-      setFieldErrors((prev) => ({ ...prev, contact: '' }));
-    }
-
-    if (errorMessage) setErrorMessage('');
-  };
-
-  const handleBlur = (e) => {
-    const { name, value } = e.target;
-    setTouched((prev) => ({ ...prev, [name]: true }));
-    const error = validateField(name, value, formData);
-    setFieldErrors((prev) => ({ ...prev, [name]: error }));
-  };
-
-  const validateAll = () => {
-    const errors = {};
-    const allTouched = {};
-
-    if (isLogin) {
-      allTouched.identifier = true;
-      allTouched.password = true;
-      const idErr = validateField('identifier', formData.identifier);
-      if (idErr) errors.identifier = idErr;
-      const passErr = validateField('password', formData.password);
-      if (passErr) errors.password = passErr;
-    } else {
-      ['full_name', 'email', 'phone', 'password', 'confirmPassword'].forEach((f) => {
-        allTouched[f] = true;
-      });
-
-      const nameErr = validateField('full_name', formData.full_name);
-      if (nameErr) errors.full_name = nameErr;
-
-      const cleanEmail = formData.email.trim();
-      const cleanPhone = normalizeBdPhone(formData.phone);
-
-      if (!cleanEmail && !cleanPhone) {
-        errors.contact = 'নিবন্ধনের জন্য ইমেইল অথবা ১১ ডিজিটের মোবাইল নম্বর—যেকোনো একটি প্রদান করুন।';
-      } else {
-        const emailErr = validateField('email', formData.email);
-        if (emailErr) errors.email = emailErr;
-        const phoneErr = validateField('phone', formData.phone);
-        if (phoneErr) errors.phone = phoneErr;
-      }
-
-      const passErr = validateField('password', formData.password);
-      if (passErr) errors.password = passErr;
-
-      const confirmErr = validateField('confirmPassword', formData.confirmPassword);
-      if (confirmErr) errors.confirmPassword = confirmErr;
-    }
-
-    setTouched(allTouched);
-    setFieldErrors(errors);
-
-    if (Object.keys(errors).length > 0) {
-      setErrorMessage(errors.contact || 'অনুগ্রহ করে সঠিক তথ্য দিয়ে ফরম পূরণ করুন।');
-      return false;
-    }
-    return true;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    setErrorMessage('');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
-
-    if (!validateAll()) return;
-
     setLoading(true);
 
-    const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register';
-    const payload = isLogin
-      ? {
-          identifier: formData.identifier.trim(),
+    try {
+      if (isLogin) {
+        // Login API Call
+        const endpoint = isAdminMode ? '/api/auth/admin-login' : '/api/auth/login';
+        const bodyPayload = {
+          identifier: formData.identifier || formData.email || formData.phone,
           password: formData.password
-        }
-      : {
-          full_name: formData.full_name.trim(),
-          email: formData.email.trim() || undefined,
-          phone: formData.phone.trim() ? normalizeBdPhone(formData.phone) : undefined,
-          password: formData.password,
-          role: formData.role
         };
 
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload)
+        });
 
-      const data = await response.json();
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || (lang === 'bn' ? 'লগইন ব্যর্থ হয়েছে।' : 'Login failed.'));
+        }
 
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || 'অনুরোধটি সম্পন্ন হয়নি। আবার চেষ্টা করুন।');
-      }
-
-      setSuccessMessage(data.message || (isLogin ? 'লগইন সফল হয়েছে!' : 'নিবন্ধন সম্পন্ন হয়েছে!'));
-
-      if (data.token) {
+        setSuccessMessage(data.message);
         localStorage.setItem('agrowish_token', data.token);
-      }
-      if (data.user) {
         localStorage.setItem('agrowish_user', JSON.stringify(data.user));
-      }
 
-      setTimeout(() => {
-        if (onAuthSuccess) {
+        setTimeout(() => {
           onAuthSuccess(data.user, data.token);
+        }, 500);
+
+      } else {
+        // Register API Call
+        if (formData.password !== formData.confirmPassword) {
+          setErrorMessage(lang === 'bn' ? 'পাসওয়ার্ড মেলেনি।' : 'Passwords do not match.');
+          setLoading(false);
+          return;
         }
-        if (onClose) {
-          onClose();
+
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            full_name: formData.full_name,
+            phone: formData.phone,
+            email: formData.email,
+            dob: formData.dob,
+            password: formData.password,
+            role: isAdminMode ? 'ADMIN' : 'FARMER'
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || (lang === 'bn' ? 'নিবন্ধন ব্যর্থ হয়েছে।' : 'Registration failed.'));
         }
-      }, 600);
+
+        setSuccessMessage(data.message);
+        localStorage.setItem('agrowish_token', data.token);
+        localStorage.setItem('agrowish_user', JSON.stringify(data.user));
+
+        setTimeout(() => {
+          onAuthSuccess(data.user, data.token);
+        }, 600);
+      }
     } catch (err) {
-      setErrorMessage(err.message || 'নেটওয়ার্ক সংযোগে সমস্যা হয়েছে।');
+      setErrorMessage(err.message);
     } finally {
       setLoading(false);
     }
   };
 
-  const switchTab = (toLogin) => {
-    setIsLogin(toLogin);
-    setErrorMessage('');
-    setSuccessMessage('');
-    setFieldErrors({});
-    setTouched({});
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-sm overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="auth-modal-title"
-    >
-      <div
-        className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden my-6 transition-all"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="বন্ধ করুন"
-            className="absolute top-4 right-4 z-20 w-8 h-8 rounded-full bg-black/20 hover:bg-black/30 text-white flex items-center justify-center transition-all cursor-pointer"
-            title="বন্ধ করুন"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        )}
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-3xl max-w-md w-full max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col shadow-2xl relative overflow-hidden border border-slate-200 my-auto">
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute top-3.5 right-3.5 z-10 p-2 bg-white/90 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-        {/* Agricultural Header Banner */}
-        <div className="bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-700 p-6 text-white text-center relative overflow-hidden">
-          <div className="absolute -right-8 -bottom-8 w-28 h-28 bg-white/10 rounded-full blur-xl pointer-events-none" />
-          <div className="absolute -left-8 -top-8 w-28 h-28 bg-emerald-400/20 rounded-full blur-xl pointer-events-none" />
-
-          <div className="inline-flex items-center justify-center w-14 h-14 bg-white/15 backdrop-blur-md rounded-2xl mb-3 shadow-inner border border-white/25">
-            <Sprout className="w-8 h-8 text-emerald-200" aria-hidden="true" />
+        <div className="overflow-y-auto overscroll-contain p-5 sm:p-7">
+          {/* Brand Icon Header */}
+          <div className="text-center mb-4">
+            <div className={`w-11 h-11 ${isAdminMode ? 'bg-purple-700' : 'bg-emerald-700'} text-white rounded-2xl flex items-center justify-center mx-auto mb-2.5 shadow-md`}>
+              {isAdminMode ? <ShieldCheck className="w-5 h-5" /> : <Sprout className="w-5 h-5" />}
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-bangla">
+              {isAdminMode
+                ? (lang === 'bn' ? 'অ্যাডমিন প্রবেশদ্বার' : 'Admin Portal Access')
+                : (isLogin
+                    ? (lang === 'bn' ? 'কৃষক লগইন' : 'Farmer Login')
+                    : (lang === 'bn' ? 'নতুন কৃষক নিবন্ধন' : 'Farmer Registration')
+                  )}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {isAdminMode
+                ? (lang === 'bn' ? 'শুধুমাত্র অনুমোদিত প্রশাসনিক কর্মকর্তাদের জন্য' : 'Restricted to authorized system administrators')
+                : (lang === 'bn' ? 'মোবাইল নম্বর অথবা ইমেইল দিয়ে সহজে প্রবেশ করুন' : 'Sign in easily using your phone number or email')}
+            </p>
           </div>
-          <h2 id="auth-modal-title" className="text-2xl font-bold tracking-tight">agroWish (অ্যাগ্রোউইশ)</h2>
-          <p className="text-emerald-100 text-xs sm:text-sm mt-1">
-            বাংলাদেশের কৃষকদের নির্ভরযোগ্য ডিজিটাল পরামর্শ ও পরিকল্পনা
-          </p>
-        </div>
 
-        {/* Tab Switcher */}
-        <div className="p-6 pb-2">
-          <div className="flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => switchTab(true)}
-              className={`flex-1 py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all duration-200 cursor-pointer ${
-                isLogin
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              লগইন করুন
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab(false)}
-              className={`flex-1 py-2.5 text-xs sm:text-sm font-semibold rounded-xl transition-all duration-200 cursor-pointer ${
-                !isLogin
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              নতুন কৃষক নিবন্ধন
-            </button>
-          </div>
-        </div>
+          {/* Tab Selector: Login vs Register */}
+          {!isAdminMode && (
+            <div className="flex bg-slate-100 p-1 rounded-xl mb-4 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => { setIsLogin(true); setErrorMessage(''); }}
+                className={`flex-1 py-2 rounded-lg transition font-bangla ${isLogin ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+              >
+                {lang === 'bn' ? 'লগইন' : 'Log In'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsLogin(false); setErrorMessage(''); }}
+                className={`flex-1 py-2 rounded-lg transition font-bangla ${!isLogin ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+              >
+                {lang === 'bn' ? 'নতুন একাউন্ট' : 'Register'}
+              </button>
+            </div>
+          )}
 
-        {/* Form Container */}
-        <div className="p-6 pt-3">
           {errorMessage && (
-            <div role="alert" className="mb-4 flex items-start gap-2.5 p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs sm:text-sm">
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" aria-hidden="true" />
-              <div>{errorMessage}</div>
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMessage}</span>
             </div>
           )}
 
           {successMessage && (
-            <div role="status" className="mb-4 flex items-center gap-2.5 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs sm:text-sm">
-              <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-500" aria-hidden="true" />
-              <div>{successMessage}</div>
+            <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{successMessage}</span>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            {isLogin ? (
-              /* ============== LOGIN IDENTIFIER (EMAIL OR PHONE) ============== */
-              <div>
-                <label htmlFor="login-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  ইমেইল অথবা মোবাইল নম্বর <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-3.5 top-3 w-5 h-5 text-slate-400" aria-hidden="true" />
-                  <input
-                    id="login-identifier"
-                    type="text"
-                    name="identifier"
-                    value={formData.identifier}
-                    onChange={handleChange}
-                    onBlur={handleBlur}
-                    autoComplete="username"
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    enterKeyHint="next"
-                    required
-                    aria-invalid={fieldErrors.identifier ? 'true' : 'false'}
-                    aria-describedby={fieldErrors.identifier ? 'login-identifier-error' : undefined}
-                    placeholder="farmer@example.com অথবা 017XXXXXXXX"
-                    className={`w-full pl-11 pr-4 py-2.5 bg-slate-50 border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                      fieldErrors.identifier
-                        ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                        : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                    }`}
-                  />
-                </div>
-                {fieldErrors.identifier && (
-                  <p id="login-identifier-error" className="text-xs text-rose-600 mt-1">{fieldErrors.identifier}</p>
-                )}
-              </div>
-            ) : (
-              /* ============== REGISTRATION INPUTS ============== */
+          {/* Form Inputs */}
+          <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+            {/* Registration Fields */}
+            {!isLogin && (
               <>
-                {/* Full Name */}
                 <div>
-                  <label htmlFor="reg-full-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    সম্পূর্ণ নাম <span className="text-rose-500">*</span>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    {lang === 'bn' ? 'পূর্ণ নাম' : 'Full Name'} *
                   </label>
                   <div className="relative">
-                    <User className="absolute left-3.5 top-3 w-5 h-5 text-slate-400" aria-hidden="true" />
+                    <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                     <input
                       id="reg-full-name"
                       type="text"
                       name="full_name"
+                      required
+                      placeholder={lang === 'bn' ? 'যেমন: মোঃ আব্দুল করিম' : 'e.g. Md Abdul Karim'}
                       value={formData.full_name}
                       onChange={handleChange}
-                      onBlur={handleBlur}
-                      autoComplete="name"
-                      enterKeyHint="next"
-                      required
-                      aria-invalid={fieldErrors.full_name ? 'true' : 'false'}
-                      aria-describedby={fieldErrors.full_name ? 'reg-full-name-error' : undefined}
-                      placeholder="যেমন: মোঃ রফিকুল ইসলাম"
-                      className={`w-full pl-11 pr-4 py-2.5 bg-slate-50 border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                        fieldErrors.full_name
-                          ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                          : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                      }`}
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bangla"
                     />
                   </div>
-                  {fieldErrors.full_name && (
-                    <p id="reg-full-name-error" className="text-xs text-rose-600 mt-1">{fieldErrors.full_name}</p>
-                  )}
                 </div>
 
-                {/* Email OR Phone Group */}
-                <div className="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-700">
-                      যোগাযোগের মাধ্যম <span className="text-rose-500">*</span>
-                    </span>
-                    <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      ইমেইল বা মোবাইল — যেকোনো একটি দিন
-                    </span>
-                  </div>
-
-                  {/* Email (Optional if Phone given) */}
-                  <div>
-                    <label htmlFor="reg-email" className="block text-xs font-semibold text-slate-700 mb-1">
-                      ইমেইল ঠিকানা <span className="text-slate-400 font-normal">(মোবাইল দিলে ঐচ্ছিক)</span>
-                    </label>
-                    <div className="relative">
-                      <Mail className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-400" aria-hidden="true" />
-                      <input
-                        id="reg-email"
-                        type="email"
-                        name="email"
-                        value={formData.email}
-                        onChange={handleChange}
-                        onBlur={handleBlur}
-                        autoComplete="email"
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        enterKeyHint="next"
-                        aria-invalid={fieldErrors.email ? 'true' : 'false'}
-                        aria-describedby={fieldErrors.email ? 'reg-email-error' : undefined}
-                        placeholder="farmer@example.com"
-                        className={`w-full pl-10 pr-4 py-2 bg-white border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                          fieldErrors.email
-                            ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                            : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                        }`}
-                      />
-                    </div>
-                    {fieldErrors.email && (
-                      <p id="reg-email-error" className="text-xs text-rose-600 mt-1">{fieldErrors.email}</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                    <div className="h-px flex-1 bg-slate-200" />
-                    <span className="font-semibold">অথবা / এবং</span>
-                    <div className="h-px flex-1 bg-slate-200" />
-                  </div>
-
-                  {/* Mobile Phone (Optional if Email given) */}
-                  <div>
-                    <label htmlFor="reg-phone" className="block text-xs font-semibold text-slate-700 mb-1">
-                      মোবাইল নম্বর (১১ ডিজিট) <span className="text-slate-400 font-normal">(ইমেইল দিলে ঐচ্ছিক)</span>
-                    </label>
-                    <div className="relative">
-                      <Phone className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-400" aria-hidden="true" />
-                      <input
-                        id="reg-phone"
-                        type="tel"
-                        inputMode="tel"
-                        name="phone"
-                        value={formData.phone}
-                        onChange={handleChange}
-                        onBlur={handleBlur}
-                        autoComplete="tel"
-                        enterKeyHint="next"
-                        aria-invalid={fieldErrors.phone ? 'true' : 'false'}
-                        aria-describedby={fieldErrors.phone ? 'reg-phone-error' : undefined}
-                        placeholder="017XXXXXXXX"
-                        className={`w-full pl-10 pr-4 py-2 bg-white border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                          fieldErrors.phone
-                            ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                            : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                        }`}
-                      />
-                    </div>
-                    {fieldErrors.phone && (
-                      <p id="reg-phone-error" className="text-xs text-rose-600 mt-1">{fieldErrors.phone}</p>
-                    )}
-                  </div>
-
-                  {fieldErrors.contact && (
-                    <p className="text-xs text-rose-600 font-medium">{fieldErrors.contact}</p>
-                  )}
-                </div>
-
-                {/* Account Role Selector */}
                 <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    অ্যাকাউন্টের ভূমিকা
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setFormData((p) => ({ ...p, role: 'FARMER' }))}
-                      className={`flex items-center justify-center gap-2 p-2.5 border rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        formData.role === 'FARMER'
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-500/20'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-600'
-                      }`}
-                    >
-                      <Tractor className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                      <span>কৃষক (FARMER)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormData((p) => ({ ...p, role: 'ADMIN' }))}
-                      className={`flex items-center justify-center gap-2 p-2.5 border rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        formData.role === 'ADMIN'
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-500/20'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-600'
-                      }`}
-                    >
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                      <span>অ্যাডমিন (ADMIN)</span>
-                    </button>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    {lang === 'bn' ? 'মোবাইল নম্বর (১১ ডিজিট)' : 'Mobile Phone (11 digits)'} *
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="tel"
+                      name="phone"
+                      required
+                      placeholder="017XXXXXXXX"
+                      value={formData.phone}
+                      onChange={handleChange}
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    {lang === 'bn' ? 'জন্ম তারিখ (ঐচ্ছিক)' : 'Date of Birth (Optional)'}
+                  </label>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="date"
+                      name="dob"
+                      value={formData.dob}
+                      onChange={handleChange}
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    {lang === 'bn' ? 'ইমেইল ঠিকানা (ঐচ্ছিক)' : 'Email Address (Optional)'}
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="email"
+                      name="email"
+                      placeholder="farmer@example.com"
+                      value={formData.email}
+                      onChange={handleChange}
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                    />
                   </div>
                 </div>
               </>
             )}
 
+            {/* Login Identifier Field */}
+            {isLogin && (
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  {isAdminMode
+                    ? (lang === 'bn' ? 'অ্যাডমিন ইমেইল বা ইউজারনেম' : 'Admin Email or Username')
+                    : (lang === 'bn' ? 'মোবাইল নম্বর অথবা ইমেইল' : 'Mobile Number or Email')} *
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    name="identifier"
+                    required
+                    placeholder={isAdminMode ? 'admin@agrowish.com' : '017XXXXXXXX বা ইমেইল'}
+                    value={formData.identifier}
+                    onChange={handleChange}
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bangla"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Password Field */}
             <div>
-              <label htmlFor={isLogin ? 'login-password' : 'reg-password'} className="block text-xs font-semibold text-slate-700 mb-1.5">
-                পাসওয়ার্ড <span className="text-rose-500">*</span>
+              <label className="block text-slate-700 font-semibold mb-1">
+                {lang === 'bn' ? 'পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)' : 'Password (min. 6 characters)'} *
               </label>
-
-              {/* Live Password Rules Hint (placed above input per modern-web-guidance) */}
-              {!isLogin && (
-                <ul
-                  id="reg-password-rules"
-                  className={`mb-2 p-2.5 rounded-xl border text-[11px] space-y-1 transition-colors ${
-                    allPwdRulesMet
-                      ? 'bg-emerald-50/70 border-emerald-200'
-                      : fieldErrors.password
-                      ? 'bg-rose-50/60 border-rose-200'
-                      : 'bg-slate-50 border-slate-200'
-                  }`}
-                >
-                  <li className={`flex items-center gap-1.5 ${pwdChecks.minLength ? 'text-emerald-700 font-semibold' : 'text-slate-600'}`}>
-                    {pwdChecks.minLength ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" aria-hidden="true" /> : <Circle className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" aria-hidden="true" />}
-                    <span>কমপক্ষে ৮ অক্ষরের হতে হবে</span>
-                  </li>
-                  <li className={`flex items-center gap-1.5 ${pwdChecks.hasNumber ? 'text-emerald-700 font-semibold' : 'text-slate-600'}`}>
-                    {pwdChecks.hasNumber ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" aria-hidden="true" /> : <Circle className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" aria-hidden="true" />}
-                    <span>কমপক্ষে ১টি সংখ্যা (0-9) থাকতে হবে</span>
-                  </li>
-                  <li className={`flex items-center gap-1.5 ${pwdChecks.hasSpecial ? 'text-emerald-700 font-semibold' : 'text-slate-600'}`}>
-                    {pwdChecks.hasSpecial ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" aria-hidden="true" /> : <Circle className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" aria-hidden="true" />}
-                    <span>কমপক্ষে ১টি বিশেষ চিহ্ন (!@#$%^&*) থাকতে হবে</span>
-                  </li>
-                </ul>
-              )}
-
               <div className="relative">
-                <Lock className="absolute left-3.5 top-3 w-5 h-5 text-slate-400" aria-hidden="true" />
+                <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   id={isLogin ? 'login-password' : 'reg-password'}
                   type={showPassword ? 'text' : 'password'}
                   name="password"
+                  required
+                  placeholder="••••••••"
                   value={formData.password}
                   onChange={handleChange}
-                  onBlur={handleBlur}
-                  autoComplete={isLogin ? 'current-password' : 'new-password'}
-                  minLength={isLogin ? undefined : 8}
-                  enterKeyHint={isLogin ? 'done' : 'next'}
-                  required
-                  aria-invalid={fieldErrors.password ? 'true' : 'false'}
-                  aria-describedby={
-                    !isLogin
-                      ? (fieldErrors.password ? 'reg-password-rules reg-password-error' : 'reg-password-rules')
-                      : (fieldErrors.password ? 'login-password-error' : undefined)
-                  }
-                  placeholder="••••••••"
-                  className={`w-full pl-11 pr-11 py-2.5 bg-slate-50 border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                    fieldErrors.password
-                      ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                      : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                  }`}
+                  className="w-full pl-9 pr-10 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-mono"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখান'}
-                  className="absolute right-3.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  title={showPassword ? 'লুকান' : 'দেখান'}
+                  className="absolute right-3 top-2 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
-                  {showPassword ? <EyeOff className="w-5 h-5" aria-hidden="true" /> : <Eye className="w-5 h-5" aria-hidden="true" />}
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-              {fieldErrors.password && (
-                <p id={isLogin ? 'login-password-error' : 'reg-password-error'} className="text-xs text-rose-600 mt-1">
-                  {fieldErrors.password}
-                </p>
-              )}
             </div>
 
-            {/* Confirm Password (Registration Only) */}
+            {/* Confirm Password for Registration */}
             {!isLogin && (
               <div>
-                <label htmlFor="reg-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  পাসওয়ার্ড নিশ্চিত করুন <span className="text-rose-500">*</span>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  {lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm Password'} *
                 </label>
                 <div className="relative">
-                  <Lock className="absolute left-3.5 top-3 w-5 h-5 text-slate-400" aria-hidden="true" />
+                  <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     id="reg-confirm-password"
                     type={showPassword ? 'text' : 'password'}
                     name="confirmPassword"
+                    required
+                    placeholder="••••••••"
                     value={formData.confirmPassword}
                     onChange={handleChange}
-                    onBlur={handleBlur}
-                    autoComplete="new-password"
-                    enterKeyHint="done"
-                    required
-                    aria-invalid={fieldErrors.confirmPassword ? 'true' : 'false'}
-                    aria-describedby={fieldErrors.confirmPassword ? 'reg-confirm-password-error' : undefined}
-                    placeholder="••••••••"
-                    className={`w-full pl-11 pr-4 py-2.5 bg-slate-50 border rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
-                      fieldErrors.confirmPassword
-                        ? 'border-rose-300 focus:ring-rose-400 bg-rose-50/20'
-                        : 'border-slate-200 focus:ring-emerald-500 focus:border-emerald-500'
-                    }`}
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-mono"
                   />
                 </div>
-                {fieldErrors.confirmPassword && (
-                  <p id="reg-confirm-password-error" className="text-xs text-rose-600 mt-1">
-                    {fieldErrors.confirmPassword}
-                  </p>
-                )}
               </div>
             )}
 
-            {/* Submit Action */}
+            {/* Submit Button */}
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-70 text-white font-semibold rounded-xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all duration-200 cursor-pointer text-xs sm:text-sm"
+              className={`w-full py-2.5 ${
+                isAdminMode ? 'bg-purple-700 hover:bg-purple-800' : 'bg-emerald-700 hover:bg-emerald-800'
+              } text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer font-bangla mt-3`}
             >
               {loading ? (
-                <div className="flex items-center gap-2">
-                  <svg className="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                  </svg>
-                  <span>অনুরোধ প্রক্রিয়াধীন...</span>
-                </div>
+                <div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />
               ) : (
                 <>
-                  <span>{isLogin ? 'লগইন সম্পন্ন করুন' : 'অ্যাকাউন্ট তৈরি করুন'}</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  <span>{isLogin ? (lang === 'bn' ? 'প্রবেশ করুন' : 'Sign In') : (lang === 'bn' ? 'নিবন্ধন সম্পন্ন করুন' : 'Complete Registration')}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
+
+          {/* Footer Admin Switcher */}
+          <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-bangla">
+            <button
+              type="button"
+              onClick={() => {
+                setIsAdminMode(!isAdminMode);
+                setIsLogin(true);
+                setErrorMessage('');
+              }}
+              className="text-emerald-700 hover:underline font-semibold flex items-center gap-1"
+            >
+              {isAdminMode ? 'কৃষক লগইনে ফিরে যান' : 'অ্যাডমিন লগইন পোর্টাল'}
+            </button>
+
+            <span className="text-slate-400">agroWish v2.0</span>
+          </div>
         </div>
       </div>
     </div>
