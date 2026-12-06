@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
+    "dev": "node --watch server.js",
     "test": "node tests/evaluate.js",
     "test:srs": "node tests/evaluate.js",
     "test:engines": "node tests/verify_engines.test.js"

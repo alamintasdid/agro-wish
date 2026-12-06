@@ -151,3 +151,14 @@ server.on('error', (err) => {
   console.error('[Server Error]', err);
   process.exit(1);
 });
+
+function shutdownGracefully(signal) {
+  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
