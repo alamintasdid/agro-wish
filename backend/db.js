@@ -363,6 +363,12 @@ function handleInMemoryQuery(sql, params = []) {
       return [dup];
     }
 
+    if (upperSql.includes('WHERE PHONE = ?') && !upperSql.includes('LOWER(EMAIL) = ?')) {
+      const phoneTarget = String(params[0] || '');
+      const matched = inMemoryStore.users.filter((u) => u.phone === phoneTarget);
+      return [matched];
+    }
+
     if (upperSql.includes('LOWER(EMAIL) = ? OR PHONE = ?') || upperSql.includes('WHERE LOWER(EMAIL) = ?')) {
       const target = String(params[0] || '').toLowerCase();
       const phoneTarget = params[1] ? String(params[1]) : target;

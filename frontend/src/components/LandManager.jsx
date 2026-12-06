@@ -1,5 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { Compass, Plus, Trash2, CheckCircle2, AlertCircle, Lock, Sparkles, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Compass,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  Sparkles,
+  ArrowRight,
+  Layers,
+  TrendingUp,
+  Droplet,
+  Calendar,
+  Info,
+  BarChart3
+} from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 const SOIL_OPTIONS = [
@@ -481,6 +496,72 @@ export default function LandManager({ onRecommendForPlot }) {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Automatic Full Crop Suitability Chart for Saved Plots */}
+      <section className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
+              <BarChart3 className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 font-bangla">
+                {lang === 'bn' ? 'সংরক্ষিত জমির উপযোগী ফসল চাষের পূর্ণাঙ্গ চার্ট' : 'Full Crop Cultivation Chart for Saved Plots'}
+              </h3>
+              <p className="text-xs text-slate-500 font-bangla">
+                {lang === 'bn'
+                  ? 'আপনার জমির মাটি, উচ্চতা ও সেচ সুবিধা অনুযায়ী উপযোগিতা, খরচ ও সম্ভাব্য লাভের তুলনামূলক হিসাব।'
+                  : 'Suitability score, itemized cost, and revenue comparison based on your saved plot conditions.'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {chartLoading ? (
+          <div className="py-8 text-center text-xs text-slate-500 font-bangla">
+            {lang === 'bn' ? 'জমির ফসল চার্ট তৈরি হচ্ছে...' : 'Generating crop suitability chart...'}
+          </div>
+        ) : lands.length === 0 ? (
+          <div className="p-6 text-center rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500 font-bangla">
+            {lang === 'bn'
+              ? 'ফসলের উপযোগিতা চার্ট দেখতে উপরে অন্তত একটি জমির প্লট যোগ করুন।'
+              : 'Add at least one land plot above to view the crop suitability chart.'}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Plot Selector & Season Filter Bar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlotId('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                    selectedPlotId === 'ALL'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {lang === 'bn' ? `সকল জমি (${cropChartData.total_decimals} শতক)` : `All Plots (${cropChartData.total_decimals} dec)`}
+                </button>
+                {(cropChartData.plot_charts || []).map((pc) => (
+                  <button
+                    key={pc.land_id}
+                    type="button"
+                    onClick={() => setSelectedPlotId(String(pc.land_id))}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                      String(selectedPlotId) === String(pc.land_id)
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {pc.plot_name} ({pc.area_decimals} {lang === 'bn' ? 'শতক' : 'dec'})
+                  </button>
+                ))}
               </div>
 
               {/* Season Filter Pills */}
