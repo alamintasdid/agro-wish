@@ -791,7 +791,7 @@ export default function FarmProfileForm({ onProfileSaved, onViewRecommendations 
                       id="farm-budget"
                       type="number"
                       min="0"
-                      step="500"
+                      step="any"
                       name="budget"
                       value={formData.budget}
                       onChange={handleChange}
