@@ -32,6 +32,7 @@ import {
 import { useLanguage } from './i18n/LanguageContext';
 import AuthModal from './components/AuthModal';
 import FarmProfileForm from './components/FarmProfileForm';
+import PersonalProfile from './components/PersonalProfile';
 import LandManager from './components/LandManager';
 import ResourceManager from './components/ResourceManager';
 import MixedCroppingView from './components/MixedCroppingView';
@@ -414,6 +415,15 @@ export default function App() {
                 const merged = { ...user, ...updatedUser };
                 setUser(merged);
                 localStorage.setItem('agrowish_user', JSON.stringify(merged));
+              }}
+            />
+          )}
+
+          {activeTab === 'personalProfile' && (
+            <PersonalProfile
+              onUserUpdated={(updatedUser) => {
+                setUser(updatedUser);
+                localStorage.setItem('agrowish_user', JSON.stringify(updatedUser));
               }}
             />
           )}
