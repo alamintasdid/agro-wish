@@ -32,9 +32,8 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Security Headers & Input Sanitization
+// Security Headers
 app.use(securityHeaders);
-app.use(sanitizeInputs);
 
 // Enable CORS for frontend client
 app.use(cors({
@@ -52,6 +51,9 @@ app.use(cors({
 // Express JSON body parser
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Input Sanitization (must run after body parsers so req.body is populated)
+app.use(sanitizeInputs);
 
 // Apply Global API Rate Limiting to all /api routes
 app.use('/api', apiLimiter);
@@ -77,7 +79,7 @@ app.get('/api/health', (req, res) => {
       { id: 'M2', lead: 'Most Tasnim Jahan Rifa (241-35-116)', role: 'Backend & Data Lead', features: 'Authentication & Database Schema' },
       { id: 'M3', lead: 'Tasdid Al Amin (241-35-108)', role: 'Frontend & Usability Lead', features: 'Farm Profile Form & Bangla UI' }
     ],
-    endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
+    endpoints: ['/api/auth', '/api/user', '/api/profile', '/api/lands', '/api/resources', '/api/recommendations', '/api/crops', '/api/chat', '/api/admin'],
     port: PORT,
     timestamp: new Date().toISOString()
   });

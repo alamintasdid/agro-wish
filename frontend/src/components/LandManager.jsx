@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Compass, Plus, Trash2, CheckCircle2, AlertCircle, Lock } from 'lucide-react';
+import { Compass, Plus, Trash2, CheckCircle2, AlertCircle, Lock, Sparkles, ArrowRight } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 const SOIL_OPTIONS = [
@@ -11,22 +11,22 @@ const SOIL_OPTIONS = [
 ];
 
 const ELEVATION_OPTIONS = [
-  { value: 'HIGH', bn: 'উঁচু জমি', en: 'High Land' },
+  { value: 'HIGH_LAND', bn: 'উঁচু জমি', en: 'High Land' },
   { value: 'MEDIUM_HIGH', bn: 'মাঝারি উঁচু', en: 'Medium High' },
   { value: 'MEDIUM_LOW', bn: 'মাঝারি নিচু', en: 'Medium Low' },
-  { value: 'LOW', bn: 'নিচু জমি', en: 'Low Land' }
+  { value: 'LOW_LAND', bn: 'নিচু জমি', en: 'Low Land' }
 ];
 
 const OWNERSHIP_OPTIONS = [
   { value: 'OWNED', bn: 'নিজস্ব মালিকানা', en: 'Owned' },
   { value: 'LEASED', bn: 'লিজ / ইজারা', en: 'Leased' },
-  { value: 'SHARECROP', bn: 'বর্গা চাষ', en: 'Sharecrop' }
+  { value: 'SHARED', bn: 'বর্গা চাষ', en: 'Sharecrop' }
 ];
 
 /**
  * Multi-plot land manager supporting Bangladeshi measurement units.
  */
-export default function LandManager() {
+export default function LandManager({ onRecommendForPlot }) {
   const { lang } = useLanguage();
   const token = localStorage.getItem('agrowish_token');
 
@@ -96,6 +96,38 @@ export default function LandManager() {
     }
   };
 
+  const handleSyncTotalToProfile = async () => {
+    setError('');
+    setStatus('');
+    try {
+      const res = await fetch('/api/lands/sync-profile', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'প্রোফাইলে সংযুক্ত করা যায়নি।');
+      setStatus(data.message);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleApplyPlotToProfile = async (landId) => {
+    setError('');
+    setStatus('');
+    try {
+      const res = await fetch(`/api/lands/${landId}/apply-to-profile`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'প্লট প্রয়োগ করা যায়নি।');
+      setStatus(data.message);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   const handleDelete = async (landId) => {
     setError('');
     setStatus('');
@@ -135,11 +167,23 @@ export default function LandManager() {
     <div className="space-y-6">
       {/* Unit Summary Cards */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <Compass className="w-5 h-5 text-emerald-700" />
-          <h2 className="text-xl font-bold text-slate-900 font-bangla">
-            {lang === 'bn' ? 'খামারের জমি ও একক রূপান্তর' : 'Farm Plots & Land Unit Conversions'}
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Compass className="w-5 h-5 text-emerald-700" />
+            <h2 className="text-xl font-bold text-slate-900 font-bangla">
+              {lang === 'bn' ? 'খামারের জমি ও একক রূপান্তর' : 'Farm Plots & Land Unit Conversions'}
+            </h2>
+          </div>
+          {lands.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSyncTotalToProfile}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer font-bangla self-start sm:self-auto"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'মোট জমি প্রোফাইলে প্রয়োগ করুন' : 'Sync Total to Farm Profile'}</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -318,7 +362,7 @@ export default function LandManager() {
         ) : (
           <div className="divide-y divide-slate-100">
             {lands.map((land) => (
-              <div key={land.land_id} className="py-3 flex items-center justify-between gap-4">
+              <div key={land.land_id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-sm text-slate-900 font-bangla">{land.plot_name}</div>
                   <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
@@ -331,14 +375,33 @@ export default function LandManager() {
                     <span>{land.irrigation_facility ? 'সেচযুক্ত' : 'বৃষ্টি-নির্ভর'}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(land.land_id)}
-                  className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                  aria-label="Delete plot"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPlotToProfile(land.land_id)}
+                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla"
+                  >
+                    {lang === 'bn' ? 'প্রোফাইলে সেট করুন' : 'Use in Profile'}
+                  </button>
+                  {onRecommendForPlot && (
+                    <button
+                      type="button"
+                      onClick={() => onRecommendForPlot(land.land_id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'সুপারিশ পান' : 'Get Advice'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(land.land_id)}
+                    className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                    aria-label="Delete plot"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

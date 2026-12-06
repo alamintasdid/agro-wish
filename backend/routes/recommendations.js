@@ -16,6 +16,19 @@ const { MIXED_CROPPING_DATABASE } = require('../services/mixedCroppingEngine');
 const { calculateItemizedBudget, compareWithMonocultureBaseline, generateCultivationRoadmap } = require('../services/profitAndRoadmapEngine');
 const { logAudit } = require('../utils/auditLogger');
 
+const LAND_SOIL_TO_BN = {
+  LOAMY: 'দোআঁশ',
+  SANDY: 'বেলে',
+  SANDY_LOAM: 'বেলে',
+  CLAY: 'এঁটেল',
+  CLAY_LOAM: 'এঁটেল',
+  SILTY: 'পলি'
+};
+
+function mapLandSoilToBn(soilType) {
+  return LAND_SOIL_TO_BN[String(soilType || '').toUpperCase()] || 'দোআঁশ';
+}
+
 /**
  * Loads all farm context and master reference tables needed by the SRS decision engine
  */
@@ -25,11 +38,42 @@ async function loadDecisionInputs(userId) {
     [userId]
   );
 
-  if (profileRows.length === 0 || !profileRows[0].land_size || parseFloat(profileRows[0].land_size) <= 0) {
+  const [lands] = await pool.execute(
+    'SELECT * FROM lands WHERE user_id = ? ORDER BY created_at DESC',
+    [userId]
+  );
+
+  const totalPlotDecimals = parseFloat(
+    lands.reduce((sum, l) => sum + (parseFloat(l.area_decimals) || 0), 0).toFixed(2)
+  );
+
+  const hasProfileLand = profileRows.length > 0 && profileRows[0].land_size && parseFloat(profileRows[0].land_size) > 0;
+  if (!hasProfileLand && totalPlotDecimals <= 0) {
     return { errorStatus: 400, errorMessage: 'প্রথমে আপনার খামারের তথ্য ও জমির পরিমাপ সম্পূর্ণ করুন।' };
   }
 
-  const farmer = profileRows[0];
+  const primaryPlot = lands[0] || null;
+  const farmer = profileRows[0]
+    ? {
+        ...profileRows[0],
+        land_size: hasProfileLand ? profileRows[0].land_size : totalPlotDecimals,
+        soil_type: profileRows[0].soil_type || (primaryPlot ? mapLandSoilToBn(primaryPlot.soil_type) : 'দোআঁশ'),
+        water_availability: profileRows[0].water_availability || (primaryPlot ? (primaryPlot.irrigation_facility ? 'উচ্চ' : 'স্বল্প') : 'মাঝারি')
+      }
+    : {
+        user_id: userId,
+        district: 'বাংলাদেশ',
+        upazila: '',
+        land_size: totalPlotDecimals,
+        soil_type: primaryPlot ? mapLandSoilToBn(primaryPlot.soil_type) : 'দোআঁশ',
+        water_availability: primaryPlot ? (primaryPlot.irrigation_facility ? 'উচ্চ' : 'স্বল্প') : 'মাঝারি',
+        season: 'রবি',
+        budget: 0,
+        risk_preference: 'MEDIUM',
+        has_pond: 0,
+        pond_size: 0,
+        existing_resources: '[]'
+      };
 
   const [resources] = await pool.execute(
     'SELECT * FROM resources WHERE user_id = ? ORDER BY created_at DESC',
@@ -56,6 +100,7 @@ async function loadDecisionInputs(userId) {
 
   return {
     farmer,
+    lands,
     resources,
     crops,
     varietiesByCrop,
@@ -182,14 +227,26 @@ router.post('/generate', authenticateToken, async (req, res) => {
       return res.status(inputs.errorStatus).json({ success: false, message: inputs.errorMessage });
     }
 
-    // Optional per-request overrides (e.g. testing scenario budget/season/soil/water/land) without mutating profile
+    // Optional plot selection from Land Manager (with strict ownership check)
+    let selectedPlot = null;
+    if (req.body?.land_id !== undefined && req.body.land_id !== null && req.body.land_id !== '') {
+      const targetLandId = parseInt(req.body.land_id, 10);
+      selectedPlot = inputs.lands.find((l) => l.land_id === targetLandId) || null;
+      if (!selectedPlot) {
+        return res.status(404).json({ success: false, message: 'নির্বাচিত জমির প্লটটি খুঁজে পাওয়া যায়নি।' });
+      }
+    }
+
+    // Optional per-request overrides (plot selection or testing scenario params) without mutating profile
     const farmerSnapshot = {
       ...inputs.farmer,
       budget: req.body?.budget !== undefined && req.body.budget !== '' ? parseFloat(req.body.budget) : inputs.farmer.budget,
       season: req.body?.season || inputs.farmer.season,
-      soil_type: req.body?.soil_type || inputs.farmer.soil_type,
-      water_availability: req.body?.water_availability || inputs.farmer.water_availability,
-      land_size: req.body?.land_size !== undefined && req.body.land_size !== '' ? parseFloat(req.body.land_size) : inputs.farmer.land_size,
+      soil_type: req.body?.soil_type || (selectedPlot ? mapLandSoilToBn(selectedPlot.soil_type) : inputs.farmer.soil_type),
+      water_availability: req.body?.water_availability || (selectedPlot ? (selectedPlot.irrigation_facility ? 'উচ্চ' : 'স্বল্প') : inputs.farmer.water_availability),
+      land_size: req.body?.land_size !== undefined && req.body.land_size !== ''
+        ? parseFloat(req.body.land_size)
+        : (selectedPlot ? parseFloat(selectedPlot.area_decimals) : inputs.farmer.land_size),
       risk_preference: req.body?.risk_preference || inputs.farmer.risk_preference
     };
 
@@ -201,6 +258,12 @@ router.post('/generate', authenticateToken, async (req, res) => {
     // Persist trace record in `recommendations` (FR-24, FR-34)
     const requestSnapshot = {
       ...result.farmer_summary,
+      selected_plot: selectedPlot ? {
+        land_id: selectedPlot.land_id,
+        plot_name: selectedPlot.plot_name,
+        area_decimals: parseFloat(selectedPlot.area_decimals),
+        soil_type: selectedPlot.soil_type
+      } : null,
       resources_count: inputs.resources.length,
       resources: inputs.resources.map((r) => ({
         resource_name: r.resource_name,
@@ -323,6 +386,8 @@ router.post('/generate', authenticateToken, async (req, res) => {
     return res.status(201).json({
       success: true,
       recommendation_id: recommendationId,
+      selected_plot: requestSnapshot.selected_plot,
+      available_lands: inputs.lands,
       count: result.crop_options.length,
       recommendations: result.crop_options, // backward-compatible key
       ...result

@@ -12,6 +12,7 @@ const { pool } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { logAudit } = require('../utils/auditLogger');
+const { getLockedFields, normalizeBdPhone } = require('../utils/validation');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'agrowish_secret_key_jwt_2026';
 const JWT_EXPIRES_IN = '1d';
@@ -171,20 +172,29 @@ router.post('/register', authLimiter, async (req, res) => {
     const assignedRole = (role && role.toUpperCase() === 'ADMIN') ? 'ADMIN' : 'FARMER';
 
     // 8. Insert record into users table
+    const registeredWith = (email && email.trim()) ? 'both' : 'phone';
     let newUserId;
     try {
       const [insertResult] = await pool.execute(
-        'INSERT INTO users (full_name, email, phone, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
+        'INSERT INTO users (full_name, email, phone, registered_with, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [trimmedName, trimmedEmail, standardPhone, registeredWith, password_hash, assignedRole, cleanDob, 'ACTIVE']
       );
       newUserId = insertResult.insertId;
     } catch (insertErr) {
-      // Fallback if dob or status column is not yet present
-      const [insertFallback] = await pool.execute(
-        'INSERT INTO users (full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)',
-        [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole]
-      );
-      newUserId = insertFallback.insertId;
+      try {
+        const [insertResult2] = await pool.execute(
+          'INSERT INTO users (full_name, email, phone, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
+        );
+        newUserId = insertResult2.insertId;
+      } catch {
+        // Fallback if dob, status, or registered_with columns are not yet present
+        const [insertFallback] = await pool.execute(
+          'INSERT INTO users (full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)',
+          [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole]
+        );
+        newUserId = insertFallback.insertId;
+      }
     }
 
     // 9. Auto-create initial farmer_profile for farmers
@@ -215,9 +225,13 @@ router.post('/register', authLimiter, async (req, res) => {
       token,
       user: {
         id: userData.id,
+        user_id: userData.id,
         full_name: userData.full_name,
+        name: userData.full_name,
         email: userData.email,
         phone: userData.phone,
+        registered_with: registeredWith,
+        locked_fields: getLockedFields(registeredWith),
         role: userData.role,
         dob: userData.dob
       }
@@ -260,18 +274,28 @@ router.post('/login', authLimiter, async (req, res) => {
     }
 
     const cleanIdentifier = identifier.toLowerCase();
-    const cleanPhone = identifier.replace(/\s+/g, '').replace(/^\+88/, '');
-    const standardPhone = cleanPhone.startsWith('01') ? cleanPhone : `0${cleanPhone}`;
+    const standardPhone = normalizeBdPhone(identifier);
 
     // 1. Lookup user by email OR phone
-    const [rows] = await pool.execute(
-      `SELECT user_id, full_name, email, phone, password_hash, role,
-              ${pool ? 'status' : "'ACTIVE'"} AS status
-       FROM users
-       WHERE LOWER(email) = ? OR phone = ? OR phone = ?
-       LIMIT 1`,
-      [cleanIdentifier, identifier, standardPhone]
-    );
+    let rows;
+    try {
+      [rows] = await pool.execute(
+        `SELECT user_id, full_name, email, phone, registered_with, password_hash, role,
+                blood_group, nationality, status
+         FROM users
+         WHERE LOWER(email) = ? OR phone = ? OR phone = ?
+         LIMIT 1`,
+        [cleanIdentifier, identifier, standardPhone]
+      );
+    } catch {
+      [rows] = await pool.execute(
+        `SELECT user_id, full_name, email, phone, password_hash, role
+         FROM users
+         WHERE LOWER(email) = ? OR phone = ? OR phone = ?
+         LIMIT 1`,
+        [cleanIdentifier, identifier, standardPhone]
+      );
+    }
 
     if (rows.length === 0) {
       return res.status(401).json({
@@ -307,13 +331,14 @@ router.post('/login', authLimiter, async (req, res) => {
     }
 
     // 4. Generate JWT
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
     const payload = {
       id: user.user_id,
       user_id: user.user_id,
       full_name: user.full_name,
       name: user.full_name,
-      email: user.email,
-      phone: user.phone,
+      email: user.email || null,
+      phone: user.phone || null,
       role: user.role
     };
 
@@ -384,6 +409,13 @@ router.post('/admin-login', authLimiter, async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'প্রবেশাধিকার সংরক্ষিত! এই ইন্টারফেসে শুধুমাত্র অ্যাডমিন প্রবেশ করতে পারবেন। (Access denied: Admin role required)'
+      });
+    }
+
+    if (user.status === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        message: 'আপনার অ্যাডমিন অ্যাকাউন্টটি সাময়িকভাবে স্থগিত রয়েছে। (Account suspended)'
       });
     }
 
@@ -474,8 +506,8 @@ router.get('/me', authenticateToken, async (req, res) => {
       `SELECT u.user_id, u.full_name, u.email, u.phone, u.registered_with, u.role,
               u.blood_group, u.nationality, u.created_at, u.updated_at AS user_updated_at,
               fp.profile_id, fp.district, fp.upazila, fp.land_size, fp.soil_type,
-              fp.water_availability, fp.season, fp.budget, fp.has_pond, fp.pond_size,
-              fp.existing_resources
+              fp.water_availability, fp.season, fp.budget, fp.farming_goal, fp.risk_preference,
+              fp.has_pond, fp.pond_size, fp.existing_resources, fp.updated_at AS profile_updated_at
        FROM users u
        LEFT JOIN farmer_profiles fp ON u.user_id = fp.user_id
        WHERE u.user_id = ?
