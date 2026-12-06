@@ -9,6 +9,7 @@ const bcrypt = require('bcryptjs');
 const dotenv = require('dotenv');
 const path = require('path');
 
+dotenv.config({ path: path.join(__dirname, '.env.local') });
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 let isMysqlOnline = false;
@@ -39,9 +40,13 @@ const inMemoryStore = {
       phone: '01712345678',
       password_hash: bcrypt.hashSync('Farmer@123', 10),
       role: 'FARMER',
+      registered_with: 'email',
+      blood_group: null,
+      nationality: 'বাংলাদেশী',
       dob: '1985-05-12',
       status: 'ACTIVE',
-      created_at: new Date('2026-01-01')
+      created_at: new Date('2026-01-01'),
+      updated_at: new Date('2026-01-01')
     },
     {
       user_id: 2,
@@ -50,9 +55,13 @@ const inMemoryStore = {
       phone: '01812345678',
       password_hash: bcrypt.hashSync('Admin@123', 10),
       role: 'ADMIN',
+      registered_with: 'email',
+      blood_group: null,
+      nationality: 'বাংলাদেশী',
       dob: '1980-01-01',
       status: 'ACTIVE',
-      created_at: new Date('2026-01-01')
+      created_at: new Date('2026-01-01'),
+      updated_at: new Date('2026-01-01')
     },
     {
       user_id: 3,
@@ -61,9 +70,13 @@ const inMemoryStore = {
       phone: '01912345678',
       password_hash: bcrypt.hashSync('Admin@123', 10),
       role: 'ADMIN',
+      registered_with: 'email',
+      blood_group: null,
+      nationality: 'বাংলাদেশী',
       dob: '1982-02-02',
       status: 'ACTIVE',
-      created_at: new Date('2026-01-01')
+      created_at: new Date('2026-01-01'),
+      updated_at: new Date('2026-01-01')
     }
   ],
 
@@ -308,14 +321,58 @@ function handleInMemoryQuery(sql, params = []) {
   // 2. USERS: Lookup by email or phone
   if (upperSql.startsWith('SELECT') && upperSql.includes('FROM USERS')) {
     if (upperSql.includes('COUNT(*)')) {
-      return [[{ count: inMemoryStore.users.length }]];
+      let filtered = inMemoryStore.users;
+      if (upperSql.includes('WHERE')) {
+        let pIdx = 0;
+        if (upperSql.includes('LOWER(U.FULL_NAME) LIKE ?')) {
+          const q = String(params[pIdx] || '').replace(/%/g, '').toLowerCase();
+          pIdx += 3;
+          filtered = filtered.filter((u) =>
+            (u.full_name && u.full_name.toLowerCase().includes(q)) ||
+            (u.email && u.email.toLowerCase().includes(q)) ||
+            (u.phone && u.phone.includes(q))
+          );
+        }
+        if (upperSql.includes('U.ROLE = ?')) {
+          const r = params[pIdx++];
+          filtered = filtered.filter((u) => u.role === r);
+        }
+        if (upperSql.includes('U.STATUS = ?')) {
+          const st = params[pIdx++];
+          filtered = filtered.filter((u) => (u.status || 'ACTIVE') === st);
+        }
+      }
+      return [[{ count: filtered.length, total: filtered.length }]];
+    }
+
+    if (upperSql.includes('AND USER_ID <> ?') && upperSql.includes('LOWER(EMAIL) = ?')) {
+      const targetEmail = String(params[0] || '').toLowerCase();
+      const excludeUid = parseInt(params[1], 10);
+      const dup = inMemoryStore.users.filter(
+        (u) => u.user_id !== excludeUid && u.email && u.email.toLowerCase() === targetEmail
+      );
+      return [dup];
+    }
+
+    if (upperSql.includes('AND USER_ID <> ?') && upperSql.includes('PHONE = ?')) {
+      const targetPhone = String(params[0] || '');
+      const excludeUid = parseInt(params[1], 10);
+      const dup = inMemoryStore.users.filter(
+        (u) => u.user_id !== excludeUid && u.phone === targetPhone
+      );
+      return [dup];
     }
 
     if (upperSql.includes('LOWER(EMAIL) = ? OR PHONE = ?') || upperSql.includes('WHERE LOWER(EMAIL) = ?')) {
       const target = String(params[0] || '').toLowerCase();
       const phoneTarget = params[1] ? String(params[1]) : target;
+      const stdPhoneTarget = params[2] ? String(params[2]) : phoneTarget;
       const user = inMemoryStore.users.find(
-        (u) => u.email.toLowerCase() === target || u.phone === phoneTarget || u.phone === target
+        (u) =>
+          (u.email && u.email.toLowerCase() === target) ||
+          u.phone === phoneTarget ||
+          u.phone === stdPhoneTarget ||
+          u.phone === target
       );
       return [user ? [user] : []];
     }
@@ -326,13 +383,34 @@ function handleInMemoryQuery(sql, params = []) {
       if (!user) return [[]];
       if (upperSql.includes('LEFT JOIN FARMER_PROFILES')) {
         const prof = inMemoryStore.farmer_profiles.find((p) => p.user_id === uid) || {};
-        return [[{ ...prof, ...user }]];
+        return [[{ ...prof, ...user, profile_updated_at: prof.updated_at || null, user_updated_at: user.updated_at || user.created_at }]];
       }
       return [[user]];
     }
 
     // List users (with pagination / filter)
-    const userList = inMemoryStore.users.map((user) => {
+    let filteredUsers = [...inMemoryStore.users];
+    if (upperSql.includes('WHERE')) {
+      let pIdx = 0;
+      if (upperSql.includes('LOWER(U.FULL_NAME) LIKE ?')) {
+        const q = String(params[pIdx] || '').replace(/%/g, '').toLowerCase();
+        pIdx += 3;
+        filteredUsers = filteredUsers.filter((u) =>
+          (u.full_name && u.full_name.toLowerCase().includes(q)) ||
+          (u.email && u.email.toLowerCase().includes(q)) ||
+          (u.phone && u.phone.includes(q))
+        );
+      }
+      if (upperSql.includes('U.ROLE = ?')) {
+        const r = params[pIdx++];
+        filteredUsers = filteredUsers.filter((u) => u.role === r);
+      }
+      if (upperSql.includes('U.STATUS = ?')) {
+        const st = params[pIdx++];
+        filteredUsers = filteredUsers.filter((u) => (u.status || 'ACTIVE') === st);
+      }
+    }
+    const userList = filteredUsers.map((user) => {
       if (upperSql.includes('LEFT JOIN FARMER_PROFILES')) {
         const prof = inMemoryStore.farmer_profiles.find((p) => p.user_id === user.user_id) || {};
         return { ...prof, ...user };
@@ -345,18 +423,30 @@ function handleInMemoryQuery(sql, params = []) {
   // 3. USERS: INSERT
   if (upperSql.startsWith('INSERT INTO USERS')) {
     const newId = ++nextIdCounter;
-    // Parameters: full_name, email, phone, password_hash, role, dob, status
     const newUser = {
       user_id: newId,
-      full_name: params[0],
-      email: params[1],
-      phone: params[2],
-      password_hash: params[3],
-      role: params[4] || 'FARMER',
-      dob: params[5] || null,
-      status: params[6] || 'ACTIVE',
-      created_at: new Date()
+      full_name: null,
+      email: null,
+      phone: null,
+      registered_with: 'email',
+      password_hash: null,
+      role: 'FARMER',
+      dob: null,
+      status: 'ACTIVE',
+      blood_group: null,
+      nationality: null,
+      created_at: new Date(),
+      updated_at: new Date()
     };
+    const colMatch = normSql.match(/INSERT INTO USERS\s*\(([^)]+)\)/i);
+    if (colMatch) {
+      const cols = colMatch[1].split(',').map((c) => c.trim().toLowerCase());
+      cols.forEach((col, i) => {
+        if (i < params.length && Object.prototype.hasOwnProperty.call(newUser, col)) {
+          newUser[col] = params[i];
+        }
+      });
+    }
     inMemoryStore.users.push(newUser);
     return [{ insertId: newId, affectedRows: 1 }];
   }
@@ -369,16 +459,29 @@ function handleInMemoryQuery(sql, params = []) {
       const setMatch = normSql.match(/SET\s+([\s\S]+?)\s+WHERE/i);
       if (setMatch) {
         let paramIdx = 0;
-        const assignRegex = /(\w+)\s*=\s*\?/g;
+        const assignRegex = /(\w+)\s*=\s*(\?|CURRENT_TIMESTAMP)/gi;
         let m;
-        while ((m = assignRegex.exec(setMatch[1])) !== null && paramIdx < params.length - 1) {
+        while ((m = assignRegex.exec(setMatch[1])) !== null) {
           const col = m[1].toLowerCase();
-          inMemoryStore.users[idx][col] = params[paramIdx++];
+          if (m[2] === '?') {
+            if (paramIdx < params.length - 1) {
+              inMemoryStore.users[idx][col] = params[paramIdx++];
+            }
+          } else {
+            inMemoryStore.users[idx][col] = new Date();
+          }
         }
       }
       inMemoryStore.users[idx].updated_at = new Date();
     }
     return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM USERS')) {
+    const uid = parseInt(params[0], 10);
+    const before = inMemoryStore.users.length;
+    inMemoryStore.users = inMemoryStore.users.filter((u) => u.user_id !== uid);
+    return [{ affectedRows: before - inMemoryStore.users.length }];
   }
 
   // 5. FARMER_PROFILES
@@ -453,38 +556,52 @@ function handleInMemoryQuery(sql, params = []) {
   // 6. RESOURCES
   if (upperSql.startsWith('INSERT INTO RESOURCES')) {
     const newId = ++nextIdCounter;
-    const newR = {
-      resource_id: newId,
-      profile_id: null,
-      user_id: null,
-      resource_name: '',
-      resource_type: 'pond',
-      quantity: 1,
-      unit: 'টি',
-      notes: null,
-      created_at: new Date(),
-      updated_at: new Date()
-    };
-
-    const colMatch = normSql.match(/INSERT INTO RESOURCES\s*\(([^)]+)\)/i);
-    if (colMatch) {
-      const cols = colMatch[1].split(',').map((c) => c.trim().toLowerCase());
-      cols.forEach((col, i) => {
-        if (i < params.length && Object.prototype.hasOwnProperty.call(newR, col)) {
-          newR[col] = col === 'user_id' ? parseInt(params[i], 10) : params[i];
+    const hasProfileId = upperSql.includes('PROFILE_ID');
+    const newR = hasProfileId
+      ? {
+          resource_id: newId,
+          profile_id: params[0],
+          user_id: params[1],
+          resource_name: params[2],
+          resource_type: params[3],
+          quantity: params[4],
+          unit: params[5] || 'টি',
+          notes: params[6] || '',
+          created_at: new Date(),
+          updated_at: new Date()
         }
-      });
-    } else {
-      newR.user_id = parseInt(params[0], 10);
-      newR.resource_name = params[1];
-      newR.resource_type = params[2];
-      newR.quantity = params[3];
-      newR.unit = params[4] || 'টি';
-      newR.notes = params[5] || '';
-    }
-
-    inMemoryStore.resources.push(newR);
+      : {
+          resource_id: newId,
+          profile_id: null,
+          user_id: params[0],
+          resource_name: params[1],
+          resource_type: params[2],
+          quantity: params[3],
+          unit: params[4] || 'টি',
+          notes: params[5] || '',
+          created_at: new Date(),
+          updated_at: new Date()
+        };
+    inMemoryStore.resources.unshift(newR);
     return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE RESOURCES')) {
+    const rid = parseInt(params[params.length - 2], 10);
+    const uid = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.resources.findIndex((r) => r.resource_id === rid && r.user_id === uid);
+    if (idx !== -1) {
+      inMemoryStore.resources[idx] = {
+        ...inMemoryStore.resources[idx],
+        resource_name: params[0],
+        resource_type: params[1],
+        quantity: params[2],
+        unit: params[3],
+        notes: params[4],
+        updated_at: new Date()
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
   }
 
   if (upperSql.startsWith('DELETE FROM RESOURCES')) {
@@ -549,6 +666,13 @@ function handleInMemoryQuery(sql, params = []) {
   }
 
   if (upperSql.includes('FROM LANDS')) {
+    if (upperSql.includes('COUNT(*)')) {
+      if (upperSql.includes('WHERE USER_ID = ?')) {
+        const uid = parseInt(params[0], 10);
+        return [[{ count: inMemoryStore.lands.filter((l) => l.user_id === uid).length }]];
+      }
+      return [[{ count: inMemoryStore.lands.length }]];
+    }
     if (upperSql.includes('WHERE LAND_ID = ? AND USER_ID = ?') || upperSql.includes('LAND_ID = ? AND USER_ID = ?')) {
       const lid = parseInt(params[0], 10);
       const uid = parseInt(params[1], 10);
@@ -563,35 +687,298 @@ function handleInMemoryQuery(sql, params = []) {
     return [inMemoryStore.lands];
   }
 
-  // 8. CROPS & VARIETIES
+  // 8. CROPS, VARIETIES, COST ITEMS, INTEGRATED COMBOS, WASTE RULES
+  if (upperSql.startsWith('INSERT INTO CROPS')) {
+    const newId = ++nextIdCounter;
+    const item = {
+      crop_id: newId,
+      crop_name: params[0],
+      bengali_name: params[1],
+      season: params[2],
+      crop_category: params[3],
+      recommended_soil: params[4],
+      water_requirement: params[5],
+      avg_cost_per_decimal: params[6],
+      avg_revenue_per_decimal: params[7]
+    };
+    inMemoryStore.crops.push(item);
+    return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE CROPS')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.crops.findIndex((c) => c.crop_id === id);
+    if (idx !== -1) {
+      inMemoryStore.crops[idx] = {
+        ...inMemoryStore.crops[idx],
+        crop_name: params[0],
+        bengali_name: params[1],
+        season: params[2],
+        crop_category: params[3],
+        recommended_soil: params[4],
+        water_requirement: params[5],
+        avg_cost_per_decimal: params[6],
+        avg_revenue_per_decimal: params[7]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM CROPS')) {
+    const id = parseInt(params[0], 10);
+    const before = inMemoryStore.crops.length;
+    inMemoryStore.crops = inMemoryStore.crops.filter((c) => c.crop_id !== id);
+    return [{ affectedRows: before - inMemoryStore.crops.length }];
+  }
+
   if (upperSql.includes('FROM CROPS')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.crops.length }]];
+    if (upperSql.includes('WHERE CROP_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.crops.filter((c) => c.crop_id === id)];
+    }
+    if (upperSql.includes('JSON_ARRAYAGG')) {
+      return [
+        inMemoryStore.crops.map((c) => ({
+          ...c,
+          varieties: inMemoryStore.crop_varieties.filter((v) => v.crop_id === c.crop_id)
+        }))
+      ];
+    }
     return [inMemoryStore.crops];
+  }
+
+  if (upperSql.startsWith('INSERT INTO CROP_VARIETIES')) {
+    const newId = ++nextIdCounter;
+    const item = {
+      variety_id: newId,
+      crop_id: params[0],
+      variety_name: params[1],
+      bengali_name: params[2],
+      duration_days: params[3],
+      yield_per_decimal_kg: params[4],
+      recommended_regions: params[5] || 'All Bangladesh',
+      pest_resistance_notes: params[6] || null
+    };
+    inMemoryStore.crop_varieties.push(item);
+    return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE CROP_VARIETIES')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.crop_varieties.findIndex((v) => v.variety_id === id);
+    if (idx !== -1) {
+      inMemoryStore.crop_varieties[idx] = {
+        ...inMemoryStore.crop_varieties[idx],
+        crop_id: params[0],
+        variety_name: params[1],
+        bengali_name: params[2],
+        duration_days: params[3],
+        yield_per_decimal_kg: params[4],
+        recommended_regions: params[5],
+        pest_resistance_notes: params[6]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM CROP_VARIETIES')) {
+    const id = parseInt(params[0], 10);
+    const before = inMemoryStore.crop_varieties.length;
+    inMemoryStore.crop_varieties = inMemoryStore.crop_varieties.filter((v) => v.variety_id !== id);
+    return [{ affectedRows: before - inMemoryStore.crop_varieties.length }];
   }
 
   if (upperSql.includes('FROM CROP_VARIETIES')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.crop_varieties.length }]];
+    if (upperSql.includes('WHERE VARIETY_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.crop_varieties.filter((v) => v.variety_id === id)];
+    }
+    if (upperSql.includes('LEFT JOIN CROPS')) {
+      return [
+        inMemoryStore.crop_varieties.map((v) => {
+          const c = inMemoryStore.crops.find((cr) => cr.crop_id === v.crop_id) || {};
+          return { ...v, crop_name: c.crop_name || null, crop_bengali_name: c.bengali_name || null };
+        })
+      ];
+    }
     return [inMemoryStore.crop_varieties];
+  }
+
+  if (upperSql.startsWith('INSERT INTO COST_ITEMS')) {
+    const newId = ++nextIdCounter;
+    const item = {
+      cost_item_id: newId,
+      crop_id: params[0],
+      item_name: params[1],
+      item_category: params[2],
+      cost_min_per_decimal: params[3],
+      cost_max_per_decimal: params[4],
+      unit_note: params[5] || 'প্রতি শতক (টাকা)'
+    };
+    inMemoryStore.cost_items.push(item);
+    return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE COST_ITEMS')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.cost_items.findIndex((ci) => ci.cost_item_id === id);
+    if (idx !== -1) {
+      inMemoryStore.cost_items[idx] = {
+        ...inMemoryStore.cost_items[idx],
+        crop_id: params[0],
+        item_name: params[1],
+        item_category: params[2],
+        cost_min_per_decimal: params[3],
+        cost_max_per_decimal: params[4],
+        unit_note: params[5]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM COST_ITEMS')) {
+    const id = parseInt(params[0], 10);
+    const before = inMemoryStore.cost_items.length;
+    inMemoryStore.cost_items = inMemoryStore.cost_items.filter((ci) => ci.cost_item_id !== id);
+    return [{ affectedRows: before - inMemoryStore.cost_items.length }];
   }
 
   if (upperSql.includes('FROM COST_ITEMS')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.cost_items.length }]];
+    if (upperSql.includes('WHERE COST_ITEM_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.cost_items.filter((ci) => ci.cost_item_id === id)];
+    }
+    if (upperSql.includes('LEFT JOIN CROPS')) {
+      return [
+        inMemoryStore.cost_items.map((ci) => {
+          const c = inMemoryStore.crops.find((cr) => cr.crop_id === ci.crop_id) || {};
+          return { ...ci, crop_name: c.crop_name || null, crop_bengali_name: c.bengali_name || null };
+        })
+      ];
+    }
     return [inMemoryStore.cost_items];
+  }
+
+  if (upperSql.startsWith('INSERT INTO INTEGRATED_COMBINATIONS')) {
+    const newId = ++nextIdCounter;
+    const item = {
+      combo_id: newId,
+      combo_name: params[0],
+      description: params[1],
+      compatibility_rule: params[2],
+      est_cost_min: params[3],
+      est_cost_max: params[4],
+      est_return_min: params[5],
+      est_return_max: params[6],
+      risk_note: params[7],
+      expert_verification_needed: params[8]
+    };
+    inMemoryStore.integrated_combinations.push(item);
+    return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE INTEGRATED_COMBINATIONS')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.integrated_combinations.findIndex((c) => c.combo_id === id);
+    if (idx !== -1) {
+      inMemoryStore.integrated_combinations[idx] = {
+        ...inMemoryStore.integrated_combinations[idx],
+        combo_name: params[0],
+        description: params[1],
+        compatibility_rule: params[2],
+        est_cost_min: params[3],
+        est_cost_max: params[4],
+        est_return_min: params[5],
+        est_return_max: params[6],
+        risk_note: params[7],
+        expert_verification_needed: params[8]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM INTEGRATED_COMBINATIONS')) {
+    const id = parseInt(params[0], 10);
+    const before = inMemoryStore.integrated_combinations.length;
+    inMemoryStore.integrated_combinations = inMemoryStore.integrated_combinations.filter((c) => c.combo_id !== id);
+    return [{ affectedRows: before - inMemoryStore.integrated_combinations.length }];
   }
 
   if (upperSql.includes('FROM INTEGRATED_COMBINATIONS')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.integrated_combinations.length }]];
+    if (upperSql.includes('WHERE COMBO_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.integrated_combinations.filter((c) => c.combo_id === id)];
+    }
     return [inMemoryStore.integrated_combinations];
+  }
+
+  if (upperSql.startsWith('INSERT INTO WASTE_TO_VALUE_RULES')) {
+    const newId = ++nextIdCounter;
+    const item = {
+      rule_id: newId,
+      source_activity: params[0],
+      by_product: params[1],
+      target_activity: params[2],
+      usage_method: params[3],
+      safety_note: params[4],
+      est_cost_min: params[5],
+      est_cost_max: params[6],
+      est_return_min: params[7],
+      est_return_max: params[8],
+      expert_verification_needed: params[9]
+    };
+    inMemoryStore.waste_to_value_rules.push(item);
+    return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.startsWith('UPDATE WASTE_TO_VALUE_RULES')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.waste_to_value_rules.findIndex((r) => r.rule_id === id);
+    if (idx !== -1) {
+      inMemoryStore.waste_to_value_rules[idx] = {
+        ...inMemoryStore.waste_to_value_rules[idx],
+        source_activity: params[0],
+        by_product: params[1],
+        target_activity: params[2],
+        usage_method: params[3],
+        safety_note: params[4],
+        est_cost_min: params[5],
+        est_cost_max: params[6],
+        est_return_min: params[7],
+        est_return_max: params[8],
+        expert_verification_needed: params[9]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
+  if (upperSql.startsWith('DELETE FROM WASTE_TO_VALUE_RULES')) {
+    const id = parseInt(params[0], 10);
+    const before = inMemoryStore.waste_to_value_rules.length;
+    inMemoryStore.waste_to_value_rules = inMemoryStore.waste_to_value_rules.filter((r) => r.rule_id !== id);
+    return [{ affectedRows: before - inMemoryStore.waste_to_value_rules.length }];
   }
 
   if (upperSql.includes('FROM WASTE_TO_VALUE_RULES')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.waste_to_value_rules.length }]];
+    if (upperSql.includes('WHERE RULE_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.waste_to_value_rules.filter((r) => r.rule_id === id)];
+    }
     return [inMemoryStore.waste_to_value_rules];
   }
 
   // 9. KNOWLEDGE DOCUMENTS
   if (upperSql.includes('FROM KNOWLEDGE_DOCUMENTS')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.knowledge_documents.length }]];
+    if (upperSql.includes('WHERE DOC_ID = ?')) {
+      const id = parseInt(params[0], 10);
+      return [inMemoryStore.knowledge_documents.filter((d) => d.doc_id === id)];
+    }
     return [inMemoryStore.knowledge_documents];
   }
 
@@ -610,10 +997,28 @@ function handleInMemoryQuery(sql, params = []) {
     return [{ insertId: newId, affectedRows: 1 }, [newDoc]];
   }
 
+  if (upperSql.startsWith('UPDATE KNOWLEDGE_DOCUMENTS')) {
+    const id = parseInt(params[params.length - 1], 10);
+    const idx = inMemoryStore.knowledge_documents.findIndex((d) => d.doc_id === id);
+    if (idx !== -1) {
+      inMemoryStore.knowledge_documents[idx] = {
+        ...inMemoryStore.knowledge_documents[idx],
+        admin_id: params[0],
+        title: params[1],
+        source: params[2],
+        category: params[3],
+        keywords: params[4],
+        content: params[5]
+      };
+    }
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
+  }
+
   if (upperSql.startsWith('DELETE FROM KNOWLEDGE_DOCUMENTS')) {
     const id = parseInt(params[0], 10);
+    const before = inMemoryStore.knowledge_documents.length;
     inMemoryStore.knowledge_documents = inMemoryStore.knowledge_documents.filter((d) => d.doc_id !== id);
-    return [{ affectedRows: 1 }];
+    return [{ affectedRows: before - inMemoryStore.knowledge_documents.length }];
   }
 
   // 10. RECOMMENDATIONS & HISTORY
@@ -635,7 +1040,13 @@ function handleInMemoryQuery(sql, params = []) {
   }
 
   if (upperSql.includes('FROM RECOMMENDATIONS')) {
-    if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.recommendations.length }]];
+    if (upperSql.includes('COUNT(*)')) {
+      if (upperSql.includes('WHERE USER_ID = ?')) {
+        const uid = parseInt(params[0], 10);
+        return [[{ count: inMemoryStore.recommendations.filter((r) => r.user_id === uid).length }]];
+      }
+      return [[{ count: inMemoryStore.recommendations.length }]];
+    }
     if (upperSql.includes('RECOMMENDATION_ID = ? AND USER_ID = ?')) {
       const rid = parseInt(params[0], 10);
       const uid = parseInt(params[1], 10);
@@ -648,8 +1059,23 @@ function handleInMemoryQuery(sql, params = []) {
       return [userRecs];
     }
     if (upperSql.includes('WHERE R.USER_ID = ?') || upperSql.includes('WHERE USER_ID = ?')) {
-      const uid = parseInt(params[0], 10);
-      const userRecs = inMemoryStore.recommendations.filter((r) => r.user_id === uid);
+      const uid = parseInt(params[params.length - 1], 10);
+      const userRecs = inMemoryStore.recommendations
+        .filter((r) => r.user_id === uid)
+        .map((r) => {
+          if (upperSql.includes('LEFT JOIN FEEDBACKS')) {
+            const fb = inMemoryStore.feedbacks.find((f) => f.recommendation_id === r.recommendation_id && f.user_id === uid);
+            return {
+              ...r,
+              feedback_id: fb ? fb.feedback_id : null,
+              rating: fb ? fb.rating : null,
+              is_helpful: fb ? fb.is_helpful : null,
+              feedback_comment: fb ? fb.comment : null,
+              feedback_at: fb ? fb.created_at : null
+            };
+          }
+          return r;
+        });
       return [userRecs];
     }
     return [inMemoryStore.recommendations];
@@ -657,19 +1083,113 @@ function handleInMemoryQuery(sql, params = []) {
 
   if (upperSql.startsWith('INSERT INTO RECOMMENDATION_ITEMS')) {
     const newId = ++nextIdCounter;
-    inMemoryStore.recommendation_items.push({ item_id: newId, recommendation_id: params[0], item_type: params[1], title: params[2] });
+    let newItem = { item_id: newId, recommendation_id: params[0], item_type: 'CROP', title: params[1] };
+    if (upperSql.includes("'CROP'")) {
+      newItem = {
+        item_id: newId,
+        recommendation_id: params[0],
+        item_type: 'CROP',
+        title: params[1],
+        crop_id: params[2],
+        variety_id: params[3],
+        est_cost_min: params[4],
+        est_cost_max: params[5],
+        est_return_min: params[6],
+        est_return_max: params[7],
+        confidence_score: params[8],
+        reason: params[9],
+        assumptions: params[10],
+        expert_verification_needed: params[11],
+        metadata: params[12]
+      };
+    } else if (upperSql.includes("'INTEGRATED'")) {
+      newItem = {
+        item_id: newId,
+        recommendation_id: params[0],
+        item_type: 'INTEGRATED',
+        title: params[1],
+        combo_id: params[2],
+        est_cost_min: params[3],
+        est_cost_max: params[4],
+        est_return_min: params[5],
+        est_return_max: params[6],
+        confidence_score: params[7],
+        reason: params[8],
+        assumptions: params[9],
+        safety_note: params[10],
+        expert_verification_needed: params[11],
+        metadata: params[12]
+      };
+    } else if (upperSql.includes("'WASTE_TO_VALUE'")) {
+      newItem = {
+        item_id: newId,
+        recommendation_id: params[0],
+        item_type: 'WASTE_TO_VALUE',
+        title: params[1],
+        rule_id: params[2],
+        est_cost_min: params[3],
+        est_cost_max: params[4],
+        est_return_min: params[5],
+        est_return_max: params[6],
+        confidence_score: params[7],
+        reason: params[8],
+        assumptions: params[9],
+        safety_note: params[10],
+        expert_verification_needed: params[11],
+        metadata: params[12]
+      };
+    }
+    inMemoryStore.recommendation_items.push(newItem);
     return [{ insertId: newId, affectedRows: 1 }];
   }
 
   if (upperSql.includes('FROM RECOMMENDATION_ITEMS')) {
+    if (upperSql.includes('WHERE RI.RECOMMENDATION_ID IN') && params.length > 0) {
+      const idSet = new Set(params.map((p) => parseInt(p, 10)));
+      return [inMemoryStore.recommendation_items.filter((i) => idSet.has(i.recommendation_id))];
+    }
+    if (upperSql.includes('WHERE RECOMMENDATION_ID = ?')) {
+      const rid = parseInt(params[0], 10);
+      return [inMemoryStore.recommendation_items.filter((i) => i.recommendation_id === rid)];
+    }
     return [inMemoryStore.recommendation_items];
   }
 
   // 11. FEEDBACKS
   if (upperSql.startsWith('INSERT INTO FEEDBACKS')) {
+    const existingIdx = inMemoryStore.feedbacks.findIndex(
+      (f) => f.recommendation_id === params[0] && f.user_id === params[1]
+    );
+    if (existingIdx !== -1) {
+      inMemoryStore.feedbacks[existingIdx] = {
+        ...inMemoryStore.feedbacks[existingIdx],
+        rating: params[2],
+        is_helpful: params[3],
+        comment: params[4],
+        created_at: new Date()
+      };
+      return [{ insertId: inMemoryStore.feedbacks[existingIdx].feedback_id, affectedRows: 1 }];
+    }
     const newId = ++nextIdCounter;
-    inMemoryStore.feedbacks.push({ feedback_id: newId, recommendation_id: params[0], user_id: params[1], rating: params[2], is_helpful: params[3], comment: params[4] });
+    inMemoryStore.feedbacks.push({
+      feedback_id: newId,
+      recommendation_id: params[0],
+      user_id: params[1],
+      rating: params[2],
+      is_helpful: params[3],
+      comment: params[4],
+      created_at: new Date()
+    });
     return [{ insertId: newId, affectedRows: 1 }];
+  }
+
+  if (upperSql.includes('FROM FEEDBACKS')) {
+    if (upperSql.includes('RECOMMENDATION_ID = ? AND USER_ID = ?')) {
+      const rid = parseInt(params[0], 10);
+      const uid = parseInt(params[1], 10);
+      return [inMemoryStore.feedbacks.filter((f) => f.recommendation_id === rid && f.user_id === uid)];
+    }
+    return [inMemoryStore.feedbacks];
   }
 
   // 12. AUDIT LOGS
@@ -682,6 +1202,7 @@ function handleInMemoryQuery(sql, params = []) {
       target: params[2] || '',
       details: params[3] || null,
       ip_address: params[4] || '127.0.0.1',
+      user_agent: params[5] || null,
       logged_at: new Date()
     });
     return [{ insertId: newId, affectedRows: 1 }];
@@ -689,7 +1210,17 @@ function handleInMemoryQuery(sql, params = []) {
 
   if (upperSql.includes('FROM AUDIT_LOGS')) {
     if (upperSql.includes('COUNT(*)')) return [[{ count: inMemoryStore.audit_logs.length }]];
-    return [inMemoryStore.audit_logs];
+    let logs = inMemoryStore.audit_logs;
+    if (upperSql.includes('WHERE L.ACTION LIKE ?')) {
+      const q = String(params[0] || '').replace(/%/g, '').toLowerCase();
+      logs = logs.filter((l) => String(l.action || '').toLowerCase().includes(q));
+    }
+    return [
+      logs.map((l) => {
+        const u = inMemoryStore.users.find((usr) => usr.user_id === l.user_id) || {};
+        return { ...l, full_name: u.full_name || null, email: u.email || null, role: u.role || null };
+      })
+    ];
   }
 
   // 13. CHAT SESSIONS & MESSAGES
@@ -713,7 +1244,16 @@ function handleInMemoryQuery(sql, params = []) {
       return [userSess];
     }
     const uid = parseInt(params[0], 10);
-    const userSess = inMemoryStore.chat_sessions.filter((s) => s.user_id === uid);
+    const userSess = inMemoryStore.chat_sessions
+      .filter((s) => s.user_id === uid)
+      .map((s) => {
+        const msgs = inMemoryStore.chat_messages.filter((m) => m.session_id === s.session_id);
+        return {
+          ...s,
+          message_count: msgs.length,
+          last_message_at: msgs.length > 0 ? msgs[msgs.length - 1].sent_at : s.started_at
+        };
+      });
     return [userSess];
   }
 
@@ -785,20 +1325,147 @@ const poolProxy = {
 };
 
 /**
- * Idempotently adds v2 columns on live MySQL databases without touching existing rows.
+ * Idempotently creates missing v2 tables and columns on live MySQL databases without touching existing rows.
  */
 async function ensureV2Schema(connection) {
+  const tableCreations = [
+    `CREATE TABLE IF NOT EXISTS resources (
+      resource_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      profile_id INT UNSIGNED NULL,
+      user_id INT UNSIGNED NOT NULL,
+      resource_name VARCHAR(120) NOT NULL,
+      resource_type VARCHAR(50) NOT NULL,
+      quantity DECIMAL(10, 2) NOT NULL DEFAULT 1,
+      unit VARCHAR(40) NOT NULL DEFAULT 'টি',
+      notes VARCHAR(255) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_resources_user_id (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS cost_items (
+      cost_item_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      crop_id INT UNSIGNED NOT NULL,
+      item_name VARCHAR(120) NOT NULL,
+      item_category VARCHAR(50) NOT NULL DEFAULT 'other',
+      cost_min_per_decimal DECIMAL(10, 2) NOT NULL DEFAULT 0,
+      cost_max_per_decimal DECIMAL(10, 2) NOT NULL DEFAULT 0,
+      unit_note VARCHAR(120) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_cost_items_crop_id (crop_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS integrated_combinations (
+      combo_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      combo_name VARCHAR(180) NOT NULL,
+      description TEXT NOT NULL,
+      compatibility_rule VARCHAR(120) NOT NULL,
+      est_cost_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_cost_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      risk_note TEXT NULL,
+      expert_verification_needed BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS waste_to_value_rules (
+      rule_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      source_activity VARCHAR(80) NOT NULL,
+      by_product VARCHAR(150) NOT NULL,
+      target_activity VARCHAR(180) NOT NULL,
+      usage_method TEXT NOT NULL,
+      safety_note TEXT NULL,
+      est_cost_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_cost_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      expert_verification_needed BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS knowledge_documents (
+      doc_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      admin_id INT UNSIGNED NULL,
+      title VARCHAR(255) NOT NULL,
+      source VARCHAR(150) NOT NULL,
+      category VARCHAR(100) DEFAULT 'সাধারণ কৃষি',
+      keywords TEXT NULL,
+      content TEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS recommendation_items (
+      item_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      recommendation_id INT UNSIGNED NOT NULL,
+      item_type ENUM('CROP', 'INTEGRATED', 'WASTE_TO_VALUE') NOT NULL DEFAULT 'CROP',
+      title VARCHAR(255) NOT NULL,
+      crop_id INT UNSIGNED NULL,
+      variety_id INT UNSIGNED NULL,
+      combo_id INT UNSIGNED NULL,
+      rule_id INT UNSIGNED NULL,
+      est_cost_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_cost_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_min DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      est_return_max DECIMAL(12, 2) NOT NULL DEFAULT 0,
+      confidence_score DECIMAL(5, 2) NOT NULL DEFAULT 80.00,
+      reason TEXT NULL,
+      assumptions TEXT NULL,
+      safety_note TEXT NULL,
+      expert_verification_needed BOOLEAN NOT NULL DEFAULT FALSE,
+      metadata JSON NULL,
+      INDEX idx_rec_items_rec_id (recommendation_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS feedbacks (
+      feedback_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      recommendation_id INT UNSIGNED NOT NULL,
+      user_id INT UNSIGNED NOT NULL,
+      rating TINYINT UNSIGNED NOT NULL DEFAULT 5,
+      is_helpful BOOLEAN NOT NULL DEFAULT TRUE,
+      comment TEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_feedback_rec_user (recommendation_id, user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS chat_sessions (
+      session_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      user_id INT UNSIGNED NOT NULL,
+      title VARCHAR(120) NOT NULL,
+      started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_chat_sessions_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS chat_messages (
+      message_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      session_id INT UNSIGNED NOT NULL,
+      sender ENUM('USER', 'ASSISTANT') NOT NULL,
+      message_text TEXT NOT NULL,
+      source_title VARCHAR(255) NULL,
+      source_org VARCHAR(150) NULL,
+      is_fallback BOOLEAN NOT NULL DEFAULT FALSE,
+      sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_chat_messages_session (session_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  ];
+
+  for (const ddl of tableCreations) {
+    try {
+      await connection.query(ddl);
+    } catch (tblErr) {
+      console.warn('[Database Migration Warning] Table check failed:', tblErr.message);
+    }
+  }
+
   const migrations = [
     { table: 'users', column: 'dob', definition: 'DATE NULL' },
     { table: 'users', column: 'status', definition: "VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'" },
     { table: 'users', column: 'last_login', definition: 'TIMESTAMP NULL' },
     { table: 'users', column: 'registered_with', definition: "ENUM('email', 'phone', 'both') NOT NULL DEFAULT 'email'" },
-    { table: 'users', column: 'blood_group', definition: "ENUM('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-') NULL DEFAULT NULL" },
-    { table: 'users', column: 'nationality', definition: 'VARCHAR(80) NULL DEFAULT NULL' },
+    { table: 'users', column: 'blood_group', definition: "ENUM('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-') NULL" },
+    { table: 'users', column: 'nationality', definition: 'VARCHAR(80) NULL' },
     { table: 'farmer_profiles', column: 'land_unit', definition: "VARCHAR(20) NOT NULL DEFAULT 'decimal'" },
     { table: 'farmer_profiles', column: 'soil_ph', definition: 'DECIMAL(4,2) NULL' },
     { table: 'farmer_profiles', column: 'irrigation_type', definition: 'VARCHAR(100) NULL' },
-    { table: 'farmer_profiles', column: 'equipment_inventory', definition: 'TEXT NULL' }
+    { table: 'farmer_profiles', column: 'farming_goal', definition: 'VARCHAR(150) NULL' },
+    { table: 'farmer_profiles', column: 'risk_preference', definition: "VARCHAR(20) NOT NULL DEFAULT 'MEDIUM'" },
+    { table: 'farmer_profiles', column: 'equipment_inventory', definition: 'TEXT NULL' },
+    { table: 'recommendations', column: 'expert_verification_notice', definition: 'TEXT NULL' },
+    { table: 'audit_logs', column: 'target', definition: 'VARCHAR(255) NULL' },
+    { table: 'audit_logs', column: 'details', definition: 'TEXT NULL' }
   ];
 
   for (const { table, column, definition } of migrations) {

@@ -47,12 +47,16 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
 
   useEffect(() => {
     if (!isOpen) return;
+    setIsAdminMode(initialAdminMode);
+    setIsLogin(true);
+    setErrorMessage('');
+    setSuccessMessage('');
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [isOpen]);
+  }, [isOpen, initialAdminMode]);
 
   if (!isOpen) return null;
 
