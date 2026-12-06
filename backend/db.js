@@ -320,14 +320,25 @@ function handleInMemoryQuery(sql, params = []) {
       return [user ? [user] : []];
     }
 
-    if (upperSql.includes('WHERE USER_ID = ?')) {
+    if (upperSql.includes('WHERE USER_ID = ?') || upperSql.includes('WHERE U.USER_ID = ?')) {
       const uid = parseInt(params[0], 10);
       const user = inMemoryStore.users.find((u) => u.user_id === uid);
-      return [user ? [user] : []];
+      if (!user) return [[]];
+      if (upperSql.includes('LEFT JOIN FARMER_PROFILES')) {
+        const prof = inMemoryStore.farmer_profiles.find((p) => p.user_id === uid) || {};
+        return [[{ ...prof, ...user }]];
+      }
+      return [[user]];
     }
 
     // List users (with pagination / filter)
-    let userList = [...inMemoryStore.users];
+    const userList = inMemoryStore.users.map((user) => {
+      if (upperSql.includes('LEFT JOIN FARMER_PROFILES')) {
+        const prof = inMemoryStore.farmer_profiles.find((p) => p.user_id === user.user_id) || {};
+        return { ...prof, ...user };
+      }
+      return user;
+    });
     return [userList];
   }
 
@@ -367,38 +378,61 @@ function handleInMemoryQuery(sql, params = []) {
 
   if (upperSql.startsWith('INSERT INTO FARMER_PROFILES')) {
     const newId = ++nextIdCounter;
-    const uid = params[0];
     const newProf = {
       profile_id: newId,
-      user_id: uid,
-      district: params[1] || 'বগুড়া',
-      upazila: params[2] || 'শিবগঞ্জ',
-      land_size: params[3] || 50,
-      soil_type: params[4] || 'দোআঁশ',
-      water_availability: params[5] || 'উচ্চ',
-      season: params[6] || 'রবি',
-      budget: params[7] || 35000,
-      farming_goal: params[8] || 'সুষম মুনাফা ও খাদ্য নিরাপত্তা',
-      risk_preference: params[9] || 'MEDIUM',
-      has_pond: params[10] || 0,
-      pond_size: params[11] || 0,
-      existing_resources: params[12] || '[]',
+      user_id: null,
+      district: 'বগুড়া',
+      upazila: 'শিবগঞ্জ',
+      land_size: 50,
+      land_unit: 'decimal',
+      soil_type: 'দোআঁশ',
+      soil_ph: null,
+      water_availability: 'উচ্চ',
+      irrigation_type: 'সেচ পাম্প / গভীর নলকূপ',
+      season: 'রবি',
+      budget: 35000,
+      farming_goal: 'সুষম মুনাফা ও খাদ্য নিরাপত্তা',
+      risk_preference: 'MEDIUM',
+      has_pond: 0,
+      pond_size: 0,
+      existing_resources: '[]',
+      equipment_inventory: null,
       updated_at: new Date()
     };
+
+    const colMatch = normSql.match(/INSERT INTO FARMER_PROFILES\s*\(([^)]+)\)/i);
+    if (colMatch) {
+      const cols = colMatch[1].split(',').map((c) => c.trim().toLowerCase());
+      cols.forEach((col, i) => {
+        if (i < params.length && Object.prototype.hasOwnProperty.call(newProf, col)) {
+          newProf[col] = params[i];
+        }
+      });
+    } else {
+      newProf.user_id = params[0];
+    }
+
     inMemoryStore.farmer_profiles.push(newProf);
     return [{ insertId: newId, affectedRows: 1 }];
   }
 
   if (upperSql.startsWith('UPDATE FARMER_PROFILES')) {
-    const uid = params[params.length - 1];
+    const uid = parseInt(params[params.length - 1], 10);
     const idx = inMemoryStore.farmer_profiles.findIndex((p) => p.user_id === uid);
     if (idx !== -1) {
-      inMemoryStore.farmer_profiles[idx].district = params[0] || inMemoryStore.farmer_profiles[idx].district;
-      inMemoryStore.farmer_profiles[idx].upazila = params[1] || inMemoryStore.farmer_profiles[idx].upazila;
-      inMemoryStore.farmer_profiles[idx].land_size = params[2] !== undefined ? params[2] : inMemoryStore.farmer_profiles[idx].land_size;
+      const setMatch = normSql.match(/SET\s+([\s\S]+?)\s+WHERE/i);
+      if (setMatch) {
+        let paramIdx = 0;
+        const assignRegex = /(\w+)\s*=\s*\?/g;
+        let m;
+        while ((m = assignRegex.exec(setMatch[1])) !== null && paramIdx < params.length - 1) {
+          const col = m[1].toLowerCase();
+          inMemoryStore.farmer_profiles[idx][col] = params[paramIdx++];
+        }
+      }
       inMemoryStore.farmer_profiles[idx].updated_at = new Date();
     }
-    return [{ affectedRows: 1 }];
+    return [{ affectedRows: idx !== -1 ? 1 : 0 }];
   }
 
   // 6. RESOURCES

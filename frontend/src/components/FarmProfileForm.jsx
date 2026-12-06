@@ -9,7 +9,7 @@
  * - Section 6: NFR-03 (Usability and Mobile-First Responsive Design)
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   MapPin, 
   Layers, 
@@ -98,6 +98,27 @@ export default function FarmProfileForm({ onProfileSaved }) {
   const [initialLoading, setInitialLoading] = useState(true);
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [hadExistingProfile, setHadExistingProfile] = useState(false);
+  const [savedRecently, setSavedRecently] = useState(false);
+
+  const savedTimerRef = useRef(null);
+  const alertBannerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, []);
+
+  const clearFeedback = () => {
+    if (errorMessage) setErrorMessage('');
+    if (successMessage) setSuccessMessage('');
+    if (savedRecently) setSavedRecently(false);
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+  };
 
   // 1. Fetch saved farm conditions on mount (GET /api/profile/me)
   useEffect(() => {
@@ -129,8 +150,9 @@ export default function FarmProfileForm({ onProfileSaved }) {
             existing_resources: Array.isArray(p.existing_resources) ? p.existing_resources : []
           });
 
+          setHadExistingProfile(Boolean(data.isComplete));
           if (onProfileSaved) {
-            onProfileSaved(p, data.isComplete);
+            onProfileSaved(p, data.isComplete, false);
           }
         }
       } catch (err) {
@@ -187,12 +209,12 @@ export default function FarmProfileForm({ onProfileSaved }) {
     const err = validateField(name, finalValue, updated);
     setFieldErrors((prev) => ({ ...prev, [name]: err }));
 
-    if (errorMessage) setErrorMessage('');
-    if (successMessage) setSuccessMessage('');
+    clearFeedback();
   };
 
   // Toggle existing resources in array
   const handleResourceToggle = (resourceKey) => {
+    clearFeedback();
     setFormData((prev) => {
       const current = prev.existing_resources || [];
       const updated = current.includes(resourceKey)
@@ -228,11 +250,13 @@ export default function FarmProfileForm({ onProfileSaved }) {
   // Submit Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setErrorMessage('');
-    setSuccessMessage('');
+    clearFeedback();
 
     if (!validateAll()) {
       setErrorMessage('অনুগ্রহ করে ফরমের প্রয়োজনীয় তথ্যগুলো সঠিকভাবে পূরণ করুন।');
+      requestAnimationFrame(() => {
+        alertBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
       return;
     }
 
@@ -273,9 +297,16 @@ export default function FarmProfileForm({ onProfileSaved }) {
         throw new Error(data.message || 'খামারের তথ্য সংরক্ষণ করতে সমস্যা হয়েছে।');
       }
 
+      const shouldRedirect = !hadExistingProfile;
+      setHadExistingProfile(true);
       setSuccessMessage('আপনার খামারের তথ্য সফলভাবে সংরক্ষিত হয়েছে!');
+      setSavedRecently(true);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => {
+        setSavedRecently(false);
+      }, 3500);
       if (onProfileSaved) {
-        onProfileSaved(data.profile, true);
+        onProfileSaved(data.profile, true, shouldRedirect);
       }
     } catch (err) {
       setErrorMessage(err.message || 'সার্ভার সংযোগে ত্রুটি দেখা দিয়েছে।');
@@ -315,21 +346,23 @@ export default function FarmProfileForm({ onProfileSaved }) {
       </div>
 
       {/* Alert Banners */}
-      {errorMessage && (
-        <div className="mt-6 flex items-start gap-2.5 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs sm:text-sm animate-in fade-in">
-          <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
-          <div className="font-medium">{errorMessage}</div>
-        </div>
-      )}
+      <div ref={alertBannerRef}>
+        {errorMessage && (
+          <div className="mt-6 flex items-start gap-2.5 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs sm:text-sm animate-in fade-in">
+            <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
+            <div className="font-medium">{errorMessage}</div>
+          </div>
+        )}
 
-      {successMessage && (
-        <div className="mt-6 flex items-center gap-2.5 p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs sm:text-sm animate-in fade-in">
-          <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-600" />
-          <div className="font-semibold">{successMessage}</div>
-        </div>
-      )}
+        {successMessage && (
+          <div className="mt-6 flex items-center gap-2.5 p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs sm:text-sm animate-in fade-in">
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-600" />
+            <div className="font-semibold">{successMessage}</div>
+          </div>
+        )}
+      </div>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-6">
         
         {/* ============================================================== */}
         {/* CARD 1: জমির ও মাটির তথ্য                                      */}
@@ -429,7 +462,10 @@ export default function FarmProfileForm({ onProfileSaved }) {
                   <button
                     key={soil.value}
                     type="button"
-                    onClick={() => setFormData((p) => ({ ...p, soil_type: soil.value }))}
+                    onClick={() => {
+                      clearFeedback();
+                      setFormData((p) => ({ ...p, soil_type: soil.value }));
+                    }}
                     className={`p-3 text-left border rounded-xl transition-all cursor-pointer ${
                       formData.soil_type === soil.value
                         ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 ring-2 ring-emerald-500/20'
@@ -453,7 +489,10 @@ export default function FarmProfileForm({ onProfileSaved }) {
                   <button
                     key={water.value}
                     type="button"
-                    onClick={() => setFormData((p) => ({ ...p, water_availability: water.value }))}
+                    onClick={() => {
+                      clearFeedback();
+                      setFormData((p) => ({ ...p, water_availability: water.value }));
+                    }}
                     className={`w-full p-2.5 px-3 flex items-center justify-between border rounded-xl transition-all cursor-pointer ${
                       formData.water_availability === water.value
                         ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 ring-2 ring-emerald-500/20'
@@ -494,7 +533,10 @@ export default function FarmProfileForm({ onProfileSaved }) {
                   <button
                     key={s.value}
                     type="button"
-                    onClick={() => setFormData((p) => ({ ...p, season: s.value }))}
+                    onClick={() => {
+                      clearFeedback();
+                      setFormData((p) => ({ ...p, season: s.value }));
+                    }}
                     className={`w-full p-3 text-left border rounded-xl transition-all cursor-pointer ${
                       formData.season === s.value
                         ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 ring-2 ring-emerald-500/20'
@@ -522,7 +564,7 @@ export default function FarmProfileForm({ onProfileSaved }) {
                   <input
                     type="number"
                     min="0"
-                    step="500"
+                    step="any"
                     name="budget"
                     value={formData.budget}
                     onChange={handleChange}
@@ -637,12 +679,31 @@ export default function FarmProfileForm({ onProfileSaved }) {
           </div>
         </div>
 
+        {/* Bottom Save Feedback Banners (immediately visible near Submit Button) */}
+        {errorMessage && (
+          <div role="alert" className="flex items-start gap-2.5 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs sm:text-sm animate-in fade-in">
+            <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-500" />
+            <div className="font-medium">{errorMessage}</div>
+          </div>
+        )}
+
+        {successMessage && (
+          <div role="status" className="flex items-center gap-2.5 p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs sm:text-sm animate-in fade-in">
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-600" />
+            <div className="font-semibold">{successMessage}</div>
+          </div>
+        )}
+
         {/* Submit Action (FR-30) */}
-        <div className="flex items-center justify-end gap-3 pt-3">
+        <div className="flex items-center justify-end gap-3 pt-1">
           <button
             type="submit"
             disabled={loading}
-            className="w-full sm:w-auto px-8 py-3.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-60 text-white font-bold rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer text-xs sm:text-sm"
+            className={`w-full sm:w-auto px-8 py-3.5 ${
+              savedRecently
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
+            } disabled:opacity-60 text-white font-bold rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer text-xs sm:text-sm`}
           >
             {loading ? (
               <>
@@ -651,6 +712,11 @@ export default function FarmProfileForm({ onProfileSaved }) {
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                 </svg>
                 <span>সংরক্ষণ করা হচ্ছে...</span>
+              </>
+            ) : savedRecently ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>সংরক্ষিত হয়েছে ✓</span>
               </>
             ) : (
               <>
