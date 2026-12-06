@@ -12,15 +12,16 @@ const { pool } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { logAudit } = require('../utils/auditLogger');
+const {
+  RFC_EMAIL_REGEX,
+  BD_PHONE_REGEX,
+  normalizeBdPhone,
+  validatePasswordStrength: validateStrongPassword,
+  getLockedFields
+} = require('../utils/validation');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'agrowish_secret_key_jwt_2026';
 const JWT_EXPIRES_IN = '1d';
-
-// RFC 5322 compliant regex for email validation
-const RFC_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-
-// Standard Bangladeshi mobile number format (013-019, 11 digits)
-const BD_PHONE_REGEX = /^(?:\+8801|01)[3-9]\d{8}$/;
 
 // Common weak passwords to reject
 const TRIVIAL_PASSWORDS = new Set(['123456', '12345678', 'password', 'pass123', '000000', '111111', '123123', 'admin123']);
@@ -57,137 +58,151 @@ function isValidDob(dobString) {
 }
 
 /**
- * Helper to validate password policy
+ * Helper to validate password policy (8+ chars, >=1 digit, >=1 special char, not trivial)
  */
-function validatePasswordStrength(password, phone, name) {
+function validatePasswordStrength(password, phone) {
   if (!password || typeof password !== 'string') {
-    return 'পাসওয়ার্ড প্রদান করা আবশ্যক। (Password is required)';
-  }
-  if (password.length < 6) {
-    return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে। (Password must be at least 6 characters)';
+    return 'পাসওয়ার্ড প্রদান করা আবশ্যক।';
   }
   if (password.length > 100) {
-    return 'পাসওয়ার্ড ১০০ অক্ষরের বেশি হতে পারবে না। (Password too long)';
+    return 'পাসওয়ার্ড ১০০ অক্ষরের বেশি হতে পারবে না।';
+  }
+  const strongCheck = validateStrongPassword(password);
+  if (!strongCheck.valid) {
+    return strongCheck.message;
   }
   if (TRIVIAL_PASSWORDS.has(password.toLowerCase())) {
-    return 'এই পাসওয়ার্ডটি অত্যন্ত সহজ ও ঝুঁকিপূর্ণ। ভিন্ন এবং শক্তিশালী পাসওয়ার্ড দিন। (Password is too common)';
+    return 'এই পাসওয়ার্ডটি অত্যন্ত সহজ ও ঝুঁকিপূর্ণ। ভিন্ন এবং শক্তিশালী পাসওয়ার্ড দিন।';
   }
   if (phone && password === phone.replace(/\s+/g, '')) {
-    return 'পাসওয়ার্ড মোবাইল নম্বরের সমান হতে পারবে না। (Password cannot be your phone number)';
+    return 'পাসওয়ার্ড মোবাইল নম্বরের সমান হতে পারবে না।';
   }
   return null;
 }
 
 /**
  * POST /api/auth/register
- * Farmer and Admin registration with DOB, Bangladeshi phone, email, and password hashing
+ * Registration with EITHER Email OR Bangladeshi Phone (or optionally both), DOB, strong password, bcrypt
  */
 router.post('/register', authLimiter, async (req, res) => {
   try {
-    const { phone, password, role, dob } = req.body;
-    let { email } = req.body;
+    const { email, phone, password, role, dob } = req.body;
     const full_name = req.body.full_name || req.body.name;
 
-    // 1. Validate required fields
-    if (!full_name || !phone || !password) {
+    // 1. Validate full name
+    if (!full_name || typeof full_name !== 'string' || !full_name.trim()) {
       return res.status(400).json({
         success: false,
-        message: 'সকল আবশ্যক তথ্য পূরণ করুন (নাম, মোবাইল নম্বর এবং পাসওয়ার্ড আবশ্যক)। (Name, phone, and password required)'
+        message: 'অনুগ্রহ করে আপনার সম্পূর্ণ নাম প্রদান করুন।'
       });
     }
 
     const trimmedName = full_name.trim();
-    const cleanPhone = phone.toString().replace(/\s+/g, '').replace(/^\+88/, '');
-    const standardPhone = cleanPhone.startsWith('01') ? cleanPhone : `0${cleanPhone}`;
-
-    if (trimmedName.length < 2) {
+    if (trimmedName.length < 2 || trimmedName.length > 100) {
       return res.status(400).json({
         success: false,
-        message: 'সঠিক পূর্ণ নাম প্রদান করুন (কমপক্ষে ২ অক্ষর)। (Full name must be at least 2 characters)'
+        message: 'পূর্ণ নাম কমপক্ষে ২ থেকে ১০০ অক্ষরের মধ্যে হতে হবে।'
       });
     }
 
-    // 2. Validate Bangladeshi mobile number
-    if (!BD_PHONE_REGEX.test(standardPhone)) {
+    // 2. Validate email OR phone (at least one mandatory, both optional)
+    const rawEmail = email !== undefined && email !== null ? String(email).trim().toLowerCase() : '';
+    const rawPhone = phone !== undefined && phone !== null ? normalizeBdPhone(phone) : '';
+
+    if (!rawEmail && !rawPhone) {
       return res.status(400).json({
         success: false,
-        message: 'সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)। (Invalid Bangladeshi phone number)'
+        message: 'নিবন্ধনের জন্য ইমেইল অথবা ১১ ডিজিটের মোবাইল নম্বর—যেকোনো একটি প্রদান করা আবশ্যক।'
       });
     }
 
-    // 3. Process & validate Email (generate default if not provided)
-    let trimmedEmail = '';
-    if (email && email.trim()) {
-      trimmedEmail = email.trim().toLowerCase();
-      if (!RFC_EMAIL_REGEX.test(trimmedEmail)) {
-        return res.status(400).json({
-          success: false,
-          message: 'সঠিক ইমেইল ঠিকানা দিন (RFC মানসম্মত)। (Invalid RFC email format)'
-        });
-      }
-    } else {
-      trimmedEmail = `farmer_${standardPhone}@agrowish.bd`;
+    if (rawEmail && !RFC_EMAIL_REGEX.test(rawEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'সঠিক ইমেইল ঠিকানা দিন (যেমন: farmer@example.com)।'
+      });
     }
 
-    // 4. Validate DOB if provided
+    if (rawPhone && !BD_PHONE_REGEX.test(rawPhone)) {
+      return res.status(400).json({
+        success: false,
+        message: 'সঠিক ১১ ডিজিটের বাংলাদেশী মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।'
+      });
+    }
+
+    // 3. Validate DOB if provided
     let cleanDob = null;
     if (dob) {
       if (!isValidDob(dob)) {
         return res.status(400).json({
           success: false,
-          message: 'সঠিক জন্ম তারিখ প্রদান করুন (বয়স কমপক্ষে ১২ বছর হতে হবে)। (Invalid Date of Birth)'
+          message: 'সঠিক জন্ম তারিখ প্রদান করুন (বয়স কমপক্ষে ১২ বছর হতে হবে)।'
         });
       }
       cleanDob = new Date(dob).toISOString().split('T')[0];
     }
 
-    // 5. Enforce password policy
-    const pwdErr = validatePasswordStrength(password, standardPhone, trimmedName);
+    // 4. Enforce strong password policy
+    const pwdErr = validatePasswordStrength(password, rawPhone);
     if (pwdErr) {
       return res.status(400).json({ success: false, message: pwdErr });
     }
 
-    // 6. Check for duplicate email or phone
-    const [existingUsers] = await pool.execute(
-      'SELECT user_id, email, phone FROM users WHERE LOWER(email) = ? OR phone = ? LIMIT 1',
-      [trimmedEmail, standardPhone]
-    );
-
-    if (existingUsers.length > 0) {
-      const match = existingUsers[0];
-      const isPhone = match.phone === standardPhone;
-      return res.status(409).json({
-        success: false,
-        message: isPhone
-          ? 'এই মোবাইল নম্বরটি ইতিমধ্যে নিবন্ধিত হয়েছে। লগইন করুন। (Phone number already registered)'
-          : 'এই ইমেইলটি ইতিমধ্যে নিবন্ধিত হয়েছে। (Email is already registered)'
-      });
+    // 5. Check duplicate email / phone
+    if (rawEmail) {
+      const [existingEmail] = await pool.execute(
+        'SELECT user_id FROM users WHERE LOWER(email) = ? LIMIT 1',
+        [rawEmail]
+      );
+      if (existingEmail.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: 'এই ইমেইলটি ইতিমধ্যে নিবন্ধিত হয়েছে।'
+        });
+      }
     }
 
-    // 7. Hash password using bcryptjs (salt rounds = 10)
-    const saltRounds = 10;
-    const password_hash = await bcrypt.hash(password, saltRounds);
+    if (rawPhone) {
+      const [existingPhone] = await pool.execute(
+        'SELECT user_id FROM users WHERE phone = ? LIMIT 1',
+        [rawPhone]
+      );
+      if (existingPhone.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: 'এই মোবাইল নম্বরটি ইতিমধ্যে নিবন্ধিত হয়েছে।'
+        });
+      }
+    }
 
-    const assignedRole = (role && role.toUpperCase() === 'ADMIN') ? 'ADMIN' : 'FARMER';
+    // 6. Hash password using bcryptjs (salt rounds = 10)
+    const password_hash = await bcrypt.hash(password, 10);
 
-    // 8. Insert record into users table
+    const assignedRole = (role && String(role).toUpperCase() === 'ADMIN') ? 'ADMIN' : 'FARMER';
+    const registeredWith = rawEmail && rawPhone ? 'both' : (rawEmail ? 'email' : 'phone');
+    const finalEmail = rawEmail || null;
+    const finalPhone = rawPhone || null;
+
+    // 7. Insert record into users table
     let newUserId;
     try {
       const [insertResult] = await pool.execute(
-        'INSERT INTO users (full_name, email, phone, password_hash, role, dob, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole, cleanDob, 'ACTIVE']
+        `INSERT INTO users (full_name, email, phone, registered_with, password_hash, role, dob, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [trimmedName, finalEmail, finalPhone, registeredWith, password_hash, assignedRole, cleanDob, 'ACTIVE']
       );
       newUserId = insertResult.insertId;
     } catch (insertErr) {
-      // Fallback if dob or status column is not yet present
+      if (insertErr.code === 'ER_DUP_ENTRY') throw insertErr;
       const [insertFallback] = await pool.execute(
-        'INSERT INTO users (full_name, email, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)',
-        [trimmedName, trimmedEmail, standardPhone, password_hash, assignedRole]
+        `INSERT INTO users (full_name, email, phone, registered_with, password_hash, role)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [trimmedName, finalEmail, finalPhone, registeredWith, password_hash, assignedRole]
       );
       newUserId = insertFallback.insertId;
     }
 
-    // 9. Auto-create initial farmer_profile for farmers
+    // 8. Auto-create initial farmer_profile for farmers
     if (assignedRole === 'FARMER') {
       try {
         await pool.execute('INSERT INTO farmer_profiles (user_id) VALUES (?)', [newUserId]);
@@ -201,8 +216,12 @@ router.post('/register', authLimiter, async (req, res) => {
       user_id: newUserId,
       full_name: trimmedName,
       name: trimmedName,
-      email: trimmedEmail,
-      phone: standardPhone,
+      email: finalEmail,
+      phone: finalPhone,
+      registered_with: registeredWith,
+      locked_fields: getLockedFields(registeredWith),
+      blood_group: null,
+      nationality: null,
       role: assignedRole,
       dob: cleanDob
     };
@@ -213,14 +232,7 @@ router.post('/register', authLimiter, async (req, res) => {
       success: true,
       message: 'ব্যবহারকারী সফলভাবে নিবন্ধিত হয়েছে।',
       token,
-      user: {
-        id: userData.id,
-        full_name: userData.full_name,
-        email: userData.email,
-        phone: userData.phone,
-        role: userData.role,
-        dob: userData.dob
-      }
+      user: userData
     });
   } catch (error) {
     console.error('[Register API Error]', {
@@ -265,8 +277,8 @@ router.post('/login', authLimiter, async (req, res) => {
 
     // 1. Lookup user by email OR phone
     const [rows] = await pool.execute(
-      `SELECT user_id, full_name, email, phone, password_hash, role,
-              ${pool ? 'status' : "'ACTIVE'"} AS status
+      `SELECT user_id, full_name, email, phone, registered_with, password_hash, role,
+              blood_group, nationality, status
        FROM users
        WHERE LOWER(email) = ? OR phone = ? OR phone = ?
        LIMIT 1`,
@@ -306,14 +318,16 @@ router.post('/login', authLimiter, async (req, res) => {
       // Ignore if last_login column is absent
     }
 
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
+
     // 4. Generate JWT
     const payload = {
       id: user.user_id,
       user_id: user.user_id,
       full_name: user.full_name,
       name: user.full_name,
-      email: user.email,
-      phone: user.phone,
+      email: user.email || null,
+      phone: user.phone || null,
       role: user.role
     };
 
@@ -474,8 +488,8 @@ router.get('/me', authenticateToken, async (req, res) => {
       `SELECT u.user_id, u.full_name, u.email, u.phone, u.registered_with, u.role,
               u.blood_group, u.nationality, u.created_at, u.updated_at AS user_updated_at,
               fp.profile_id, fp.district, fp.upazila, fp.land_size, fp.soil_type,
-              fp.water_availability, fp.season, fp.budget, fp.has_pond, fp.pond_size,
-              fp.existing_resources
+              fp.water_availability, fp.season, fp.budget, fp.farming_goal, fp.risk_preference,
+              fp.has_pond, fp.pond_size, fp.existing_resources, fp.updated_at AS profile_updated_at
        FROM users u
        LEFT JOIN farmer_profiles fp ON u.user_id = fp.user_id
        WHERE u.user_id = ?

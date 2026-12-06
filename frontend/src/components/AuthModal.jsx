@@ -34,13 +34,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialAdmin
 
   const [formData, setFormData] = useState({
     full_name: '',
-    identifier: '',
+    identifier: '', // can be phone or email for login
     email: '',
     phone: '',
     dob: '',
     password: '',
-    confirmPassword: '',
-    identifier: '' // can be phone or email for login
+    confirmPassword: ''
   });
 
   const [touched, setTouched] = useState({});
