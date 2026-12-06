@@ -18,8 +18,16 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
-  ShieldAlert
+  ShieldAlert,
+  BarChart3,
+  Sprout,
+  TrendingUp,
+  Layers,
+  Compass,
+  Info,
+  RefreshCw
 } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
 
 const RESOURCE_TYPES = [
   { value: 'pond', label: 'পুকুর / জলাশয় (Pond)', defaultUnit: 'শতক', icon: Waves },
@@ -43,7 +51,46 @@ const GOAL_PRESETS = [
   'পারিবারিক পুষ্টি ও স্বল্প ঝুঁকি'
 ];
 
+const LAND_SOURCE_LABELS = {
+  lands: { bn: 'সংরক্ষিত জমি প্লট থেকে', en: 'From Saved Land Plots' },
+  profile: { bn: 'খামার প্রোফাইল থেকে', en: 'From Farm Profile' },
+  default_1_bigha: { bn: 'আদর্শ ১ বিঘা (৩৩ শতক)', en: 'Standard 1 Bigha (33 Dec)' }
+};
+
+const LOCAL_RESOURCE_PREVIEWS = {
+  pond: {
+    bn: ['মিশ্র মাছ চাষ (রুই, কাতলা, তেলাপিয়া)', 'পুকুরপাড়ে লাউ, শিম, পেঁপে ও কলা', 'মাছ ও হাঁস/পোল্ট্রি সমন্বিত চাষ'],
+    en: ['Mixed fish culture (Rui, Catla, Tilapia)', 'Pond-dyke gourd, bean, papaya & banana', 'Integrated fish-duck/poultry farming']
+  },
+  livestock: {
+    bn: ['গোবর থেকে কেঁচো সার (ভার্মিকম্পোস্ট)', 'উন্নত গো-খাদ্য ঘাস (নেপিয়ার পাংচং)', 'জৈব সার-ভিত্তিক আলু, টমেটো, বেগুন', 'বায়োগ্যাস ও বায়ো-স্লারি সার'],
+    en: ['Vermicompost from cow dung', 'High-yield fodder grass (Napier)', 'Organic-manured potato, tomato & brinjal', 'Biogas & bio-slurry fertilizer']
+  },
+  poultry: {
+    bn: ['পোল্ট্রি লিটার কম্পোস্টে ভুট্টা ও সবজি', 'পুকুর থাকলে পোল্ট্রি-কাম-ফিশ চাষ', 'পোল্ট্রি ফিডের জন্য ভুট্টা ও সয়াবিন'],
+    en: ['Maize & veggies with poultry litter compost', 'Poultry-cum-fish farming (with pond)', 'Hybrid maize & soybean for feed']
+  },
+  crop_residue: {
+    bn: ['ধানের খড়ে অয়েস্টার (ঝিনুক) মাশরুম চাষ', 'খড়ের মালচিংয়ে আলু, রসুন ও তরমুজ', 'কম্পোস্ট ও ইউরিয়া-মোলাসেস খড় (UMS)'],
+    en: ['Oyster mushroom on rice straw', 'Straw-mulched potato, garlic & watermelon', 'Compost & Urea-Molasses Straw (UMS)']
+  },
+  organic_material: {
+    bn: ['কচুরিপানায় ভাসমান সবজি বেড (ধাপ চাষ)', 'বিষমুক্ত নিরাপদ সবজি (টমেটো, বেগুন, শিম)', 'বাণিজ্যিক ভার্মিকম্পোস্ট ও ট্রাইকো-কম্পোস্ট'],
+    en: ['Floating beds with water hyacinth', 'Safe organic vegetables (tomato, brinjal)', 'Commercial vermicompost / tricho-compost']
+  },
+  water: {
+    bn: ['বোরো ধান (ব্রি ধান৮৯, ১০০ — AWD সেচ)', 'বারোমাসি ও গ্রীষ্মকালীন উচ্চমূল্যের সবজি', 'সেচভিত্তিক ভুট্টা, আলু, পেঁয়াজ ও রসুন'],
+    en: ['High-yield Boro rice (BRRI dhan89, 100 - AWD)', 'Year-round & summer vegetables', 'Irrigated maize, potato, onion & garlic']
+  }
+};
+
+function formatBDT(amount) {
+  const n = Math.round(Number(amount) || 0);
+  return `৳${n.toLocaleString('en-US')}`;
+}
+
 export default function ResourceManager({ onGenerateIntegrated }) {
+  const { lang } = useLanguage();
   const [resources, setResources] = useState([]);
   const [goals, setGoals] = useState({
     budget: '',
@@ -65,8 +112,32 @@ export default function ResourceManager({ onGenerateIntegrated }) {
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [resErrors, setResErrors] = useState({});
+  const [chartData, setChartData] = useState(null);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [affordabilityFilter, setAffordabilityFilter] = useState('ALL');
+  const [seasonFilter, setSeasonFilter] = useState('ALL');
+  const [resourceTypeFilter, setResourceTypeFilter] = useState('ALL');
 
   const nameInputRef = useRef(null);
+
+  const fetchCultivationChart = async () => {
+    const token = localStorage.getItem('agrowish_token');
+    if (!token) return;
+    setChartLoading(true);
+    try {
+      const res = await fetch('/api/resources/cultivation-chart', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setChartData(data);
+      }
+    } catch {
+      // keep previous chart snapshot on transient network error
+    } finally {
+      setChartLoading(false);
+    }
+  };
 
   const fetchResourcesAndGoals = async () => {
     const token = localStorage.getItem('agrowish_token');
@@ -100,6 +171,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
 
   useEffect(() => {
     fetchResourcesAndGoals();
+    fetchCultivationChart();
   }, []);
 
   const handleSaveGoals = async (e) => {
@@ -131,6 +203,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.message || 'লক্ষ্য সংরক্ষণ ব্যর্থ হয়েছে।');
       setStatusMsg(data.message || 'লক্ষ্য ও বাজেট সংরক্ষিত হয়েছে!');
+      fetchCultivationChart();
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -204,6 +277,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
       setNewResource((prev) => ({ ...prev, resource_name: '', quantity: '', notes: '' }));
       setResErrors({});
       setStatusMsg(data.message || 'নতুন খামার সম্পদ যুক্ত হয়েছে!');
+      fetchCultivationChart();
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -224,6 +298,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
       if (!res.ok || !data.success) throw new Error(data.message || 'মুছে ফেলা সম্ভব হয়নি।');
       setResources((prev) => prev.filter((r) => r.resource_id !== resourceId));
       setStatusMsg(data.message || 'সম্পদটি তালিকা থেকে সরানো হয়েছে।');
+      fetchCultivationChart();
     } catch (err) {
       setErrorMsg(err.message);
     }
@@ -282,7 +357,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
           )}
         </div>
 
-        <form onSubmit={handleSaveGoals} className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <form onSubmit={handleSaveGoals} noValidate className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <div>
             <label htmlFor="goal-budget" className="block text-xs font-semibold text-slate-700 mb-1.5">
               মোট বিনিয়োগ বাজেট (টাকা) <span className="text-rose-500" aria-hidden="true">*</span>
@@ -294,7 +369,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
                 name="budget"
                 type="number"
                 min="0"
-                step="500"
+                step="any"
                 required
                 value={goals.budget}
                 onChange={(e) => setGoals((p) => ({ ...p, budget: e.target.value }))}
@@ -377,6 +452,33 @@ export default function ResourceManager({ onGenerateIntegrated }) {
                   <option key={rt.value} value={rt.value}>{rt.label}</option>
                 ))}
               </select>
+
+              {(() => {
+                const guide = chartData?.resource_type_guides?.[newResource.resource_type];
+                const examples = lang === 'bn'
+                  ? (guide?.quick_examples_bn || LOCAL_RESOURCE_PREVIEWS[newResource.resource_type]?.bn || [])
+                  : (guide?.quick_examples_en || LOCAL_RESOURCE_PREVIEWS[newResource.resource_type]?.en || []);
+                return (
+                  <div className="mt-2 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5 font-bangla">
+                    <div className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                      <Sprout className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                      <span>
+                        {lang === 'bn' ? 'এই সম্পদ দিয়ে যা চাষ করা যায়:' : 'What you can cultivate with this resource:'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {examples.slice(0, 3).map((ex, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-block text-[11px] px-2 py-0.5 rounded-lg bg-white text-emerald-800 border border-emerald-200 font-medium"
+                        >
+                          {ex}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div>
@@ -419,7 +521,7 @@ export default function ResourceManager({ onGenerateIntegrated }) {
                   id="res-qty"
                   name="quantity"
                   type="number"
-                  step="0.01"
+                  step="any"
                   min="0.01"
                   required
                   aria-invalid={resErrors.quantity ? 'true' : undefined}
@@ -553,6 +655,651 @@ export default function ResourceManager({ onGenerateIntegrated }) {
           )}
         </section>
       </div>
+
+      {/* 2.5 Possible Cultivation List for Saved Farm Resources */}
+      {(() => {
+        const resCultList = chartData?.resource_cultivation_list || [];
+        const savedTypeKeys = [...new Set(resCultList.map((item) => item.resource_type))];
+        const activeFilter =
+          resourceTypeFilter === 'ALL' || savedTypeKeys.includes(resourceTypeFilter)
+            ? resourceTypeFilter
+            : 'ALL';
+        const filteredResList = activeFilter === 'ALL'
+          ? resCultList
+          : resCultList.filter((item) => item.resource_type === activeFilter);
+
+        return (
+          <section
+            aria-labelledby="saved-resource-cultivation-heading"
+            className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-5"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 bg-emerald-50 text-emerald-700 rounded-xl shrink-0">
+                  <Sprout className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 id="saved-resource-cultivation-heading" className="text-lg sm:text-xl font-bold text-slate-900 font-bangla">
+                    {lang === 'bn'
+                      ? 'সংরক্ষিত খামার সম্পদ অনুযায়ী সম্ভাব্য চাষের তালিকা'
+                      : 'Possible Cultivation List for Saved Farm Resources'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 font-bangla">
+                    {lang === 'bn'
+                      ? 'আপনার সংরক্ষিত প্রতিটি সম্পদ (পুকুর, গবাদিপশু, হাঁস-মুরগি, খড়, জৈব সার ও সেচ) কাজে লাগিয়ে কী কী চাষ ও উৎপাদন করা সম্ভব তার পূর্ণাঙ্গ তালিকা।'
+                      : 'Tailored cultivation, fish, mushroom, compost, and integrated farming options unlocked by each saved resource.'}
+                  </p>
+                </div>
+              </div>
+
+              {resCultList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={lang === 'bn' ? 'সম্পদ ফিল্টার' : 'Resource Type Filter'}>
+                  <button
+                    type="button"
+                    aria-pressed={activeFilter === 'ALL'}
+                    onClick={() => setResourceTypeFilter('ALL')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                      activeFilter === 'ALL'
+                        ? 'bg-emerald-800 text-white border-emerald-800'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {lang === 'bn' ? `সব সংরক্ষিত সম্পদ (${resCultList.length})` : `All Saved (${resCultList.length})`}
+                  </button>
+                  {savedTypeKeys.map((tKey) => {
+                    const rtMeta = RESOURCE_TYPES.find((rt) => rt.value === tKey);
+                    const shortLabel = rtMeta ? rtMeta.label.split('(')[0].trim() : tKey;
+                    return (
+                      <button
+                        key={tKey}
+                        type="button"
+                        aria-pressed={activeFilter === tKey}
+                        onClick={() => setResourceTypeFilter(tKey)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                          activeFilter === tKey
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {resCultList.length === 0 ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 text-xs text-emerald-900 font-bangla">
+                  {lang === 'bn'
+                    ? 'উপরে "নতুন খামার সম্পদ যোগ করুন" ফরম থেকে যেকোনো একটি সম্পদ যোগ করলেই সেই সম্পদ দিয়ে কী কী চাষ করা যাবে তার পরিমাণভিত্তিক পূর্ণাঙ্গ তালিকা এখানে স্বয়ংক্রিয়ভাবে তৈরি হবে:'
+                    : 'Save any farm resource above to automatically unlock its quantity-scaled cultivation list below:'}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {RESOURCE_TYPES.map((rt) => {
+                    const IconComp = rt.icon;
+                    const guide = chartData?.resource_type_guides?.[rt.value];
+                    const examples = lang === 'bn'
+                      ? (guide?.quick_examples_bn || LOCAL_RESOURCE_PREVIEWS[rt.value]?.bn || [])
+                      : (guide?.quick_examples_en || LOCAL_RESOURCE_PREVIEWS[rt.value]?.en || []);
+                    return (
+                      <div key={rt.value} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-2.5">
+                        <div className="flex items-center gap-2 font-bold text-xs text-slate-900 font-bangla">
+                          <span className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700">
+                            <IconComp className="w-4 h-4" aria-hidden="true" />
+                          </span>
+                          <span>{rt.label.split('(')[0].trim()}</span>
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-slate-600 font-bangla">
+                          {examples.map((ex, i) => (
+                            <li key={i} className="flex items-start gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                              <span>{ex}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {filteredResList.map((resItem) => {
+                  const typeMeta = RESOURCE_TYPES.find((rt) => rt.value === resItem.resource_type) || RESOURCE_TYPES[0];
+                  const IconComp = typeMeta.icon;
+                  return (
+                    <div key={`cult-res-${resItem.resource_id}`} className="rounded-2xl border border-slate-200 overflow-hidden">
+                      <div className="bg-emerald-50/70 px-4 py-3 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 font-bangla">
+                          <span className="p-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-700">
+                            <IconComp className="w-4 h-4" aria-hidden="true" />
+                          </span>
+                          <span className="font-bold text-sm text-slate-900">{resItem.resource_name}</span>
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                            {typeMeta.label.split('(')[0].trim()}
+                          </span>
+                        </div>
+                        <span className="px-3 py-1 rounded-xl bg-white border border-emerald-200 text-xs font-extrabold text-emerald-800 font-bangla">
+                          {resItem.quantity} {resItem.unit}
+                        </span>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="bg-slate-100 text-slate-700 font-bangla">
+                            <tr>
+                              <th scope="col" className="py-2.5 px-4 font-bold whitespace-nowrap">
+                                {lang === 'bn' ? 'সম্ভাব্য চাষের নাম' : 'Cultivation / Activity'}
+                              </th>
+                              <th scope="col" className="py-2.5 px-3 font-bold min-w-[170px]">
+                                {lang === 'bn' ? 'উপযোগী ফসল / প্রজাতি' : 'Recommended Crops / Species'}
+                              </th>
+                              <th scope="col" className="py-2.5 px-3 font-bold whitespace-nowrap">
+                                {lang === 'bn' ? 'মৌসুম / মেয়াদ' : 'Season / Duration'}
+                              </th>
+                              <th scope="col" className="py-2.5 px-3 font-bold min-w-[170px]">
+                                {lang === 'bn' ? 'সম্ভাব্য ফলন / লাভ বা সাশ্রয়' : 'Expected Output / Benefit'}
+                              </th>
+                              <th scope="col" className="py-2.5 px-4 font-bold min-w-[220px]">
+                                {lang === 'bn' ? 'ব্যবস্থাপনা ও পরামর্শ' : 'Management & Reference'}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 bg-white">
+                            {(resItem.possible_cultivations || []).map((cult) => (
+                              <tr key={cult.id} className="hover:bg-slate-50/80 transition-colors align-top font-bangla">
+                                <td className="py-3 px-4 font-bold text-slate-900">
+                                  {lang === 'bn' ? cult.title_bn : cult.title_en}
+                                </td>
+                                <td className="py-3 px-3 text-slate-700 font-medium">
+                                  {lang === 'bn' ? cult.crops_or_species_bn : cult.crops_or_species_en}
+                                </td>
+                                <td className="py-3 px-3 text-slate-600">
+                                  {lang === 'bn' ? cult.season_or_duration_bn : cult.season_or_duration_en}
+                                </td>
+                                <td className="py-3 px-3 font-bold text-emerald-700">
+                                  {lang === 'bn' ? cult.expected_output_or_benefit_bn : cult.expected_output_or_benefit_en}
+                                </td>
+                                <td className="py-3 px-4 text-slate-600 space-y-1">
+                                  <div>{lang === 'bn' ? cult.management_tip_bn : cult.management_tip_en}</div>
+                                  {cult.reference_org && (
+                                    <span className="inline-block px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                                      {cult.reference_org}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* 3. Full Cultivation & Integrated-Farming Chart Based on Saved Requirements */}
+      {(() => {
+        const summary = chartData?.summary;
+        const allCrops = chartData?.cultivable_crops || [];
+        const integratedOptions = chartData?.integrated_options || [];
+
+        const filteredCrops = allCrops.filter((crop) => {
+          const affOk =
+            affordabilityFilter === 'ALL' ||
+            crop.affordability_status === 'AFFORDABLE' ||
+            crop.affordability_status === 'NEAR_BUDGET';
+          const seasonOk =
+            seasonFilter === 'ALL' ||
+            (crop.seasons || []).includes(seasonFilter) ||
+            (crop.seasons || []).includes('সারা বছর');
+          return affOk && seasonOk;
+        });
+
+        const maxRevenue = filteredCrops.reduce((mx, c) => Math.max(mx, c.est_revenue_avg || 0), 1);
+        const riskLabel = RISK_OPTIONS.find((r) => r.value === summary?.risk_preference)?.label || summary?.risk_preference;
+        const landSourceLabel = LAND_SOURCE_LABELS[summary?.land_source]?.[lang] || LAND_SOURCE_LABELS.default_1_bigha[lang];
+
+        return (
+          <section
+            aria-labelledby="resource-chart-heading"
+            className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-6"
+          >
+            {/* Header & Filters */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 bg-emerald-50 text-emerald-700 rounded-xl shrink-0">
+                  <BarChart3 className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 id="resource-chart-heading" className="text-lg sm:text-xl font-bold text-slate-900 font-bangla">
+                    {lang === 'bn'
+                      ? 'বাজেট, লক্ষ্য ও খামার সম্পদ অনুযায়ী চাষযোগ্য ফসলের পূর্ণাঙ্গ চার্ট'
+                      : 'Full Cultivation & Resource-Based Farming Chart'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 font-bangla">
+                    {lang === 'bn'
+                      ? 'আপনার সংরক্ষিত বাজেট, লক্ষ্য, ঝুঁকি ও সম্পদের ভিত্তিতে সম্ভাব্য ফসল, ব্যয় সাশ্রয় এবং সমন্বিত চাষের হিসাব স্বয়ংক্রিয়ভাবে হালনাগাদ হয়।'
+                      : 'Automatically updates from your saved budget, farming goal, risk level, and recorded farm resources.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1" role="group" aria-label={lang === 'bn' ? 'বাজেট ফিল্টার' : 'Budget Filter'}>
+                  {[
+                    { value: 'ALL', bn: 'সব ফসল', en: 'All Crops' },
+                    { value: 'AFFORDABLE', bn: 'বাজেটের মধ্যে', en: 'Within Budget' }
+                  ].map((f) => (
+                    <button
+                      key={f.value}
+                      type="button"
+                      aria-pressed={affordabilityFilter === f.value}
+                      onClick={() => setAffordabilityFilter(f.value)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer font-bangla border ${
+                        affordabilityFilter === f.value
+                          ? 'bg-emerald-800 text-white border-emerald-800'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {lang === 'bn' ? f.bn : f.en}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label={lang === 'bn' ? 'মৌসুম ফিল্টার' : 'Season Filter'}>
+                  {[
+                    { value: 'ALL', bn: 'সব মৌসুম', en: 'All Seasons' },
+                    { value: 'রবি', bn: 'রবি', en: 'Rabi' },
+                    { value: 'খরিপ-১', bn: 'খরিপ-১', en: 'Kharif-1' },
+                    { value: 'খরিপ-২', bn: 'খরিপ-২', en: 'Kharif-2' }
+                  ].map((sf) => (
+                    <button
+                      key={sf.value}
+                      type="button"
+                      aria-pressed={seasonFilter === sf.value}
+                      onClick={() => setSeasonFilter(sf.value)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer font-bangla border ${
+                        seasonFilter === sf.value
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {lang === 'bn' ? sf.bn : sf.en}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchCultivationChart}
+                  disabled={chartLoading}
+                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                  aria-label={lang === 'bn' ? 'চার্ট রিফ্রেশ করুন' : 'Refresh chart'}
+                >
+                  <RefreshCw className={`w-4 h-4 ${chartLoading ? 'animate-spin text-emerald-700' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {chartLoading && !chartData ? (
+              <div className="py-10 text-center text-xs text-slate-500 font-bangla">
+                {lang === 'bn' ? 'চাষের চার্ট হিসাব করা হচ্ছে...' : 'Computing cultivation chart...'}
+              </div>
+            ) : !chartData ? (
+              <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-600 font-bangla">
+                {lang === 'bn'
+                  ? 'চার্ট দেখতে অনুগ্রহ করে লগইন করে আপনার বাজেট ও খামার সম্পদ সংরক্ষণ করুন।'
+                  : 'Please sign in and save your budget and resources to view the cultivation chart.'}
+              </div>
+            ) : (
+              <>
+                {/* Active Requirements Summary Bar */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                    <div className="text-[11px] font-semibold text-emerald-800 flex items-center gap-1 font-bangla">
+                      <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'সংরক্ষিত বাজেট' : 'Saved Budget'}</span>
+                    </div>
+                    <div className="text-base font-extrabold text-slate-900 mt-1 tabular-nums">
+                      {summary.budget > 0 ? formatBDT(summary.budget) : (lang === 'bn' ? 'নির্ধারিত নয়' : 'Not Set')}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1 font-bangla">
+                      <Target className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'মূল লক্ষ্য' : 'Farming Goal'}</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 mt-1 line-clamp-2 font-bangla">
+                      {summary.farming_goal}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1 font-bangla">
+                      <ShieldAlert className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'ঝুঁকির মাত্রা' : 'Risk Level'}</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 mt-1 font-bangla">{riskLabel}</div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1 font-bangla">
+                      <Layers className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'খামার সম্পদ' : 'Farm Resources'}</span>
+                    </div>
+                    <div className="text-base font-extrabold text-slate-900 mt-1 font-bangla">
+                      {summary.total_resources} {lang === 'bn' ? 'টি' : 'items'}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1 font-bangla">
+                      <Compass className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'কার্যকর জমি' : 'Effective Land'}</span>
+                    </div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-1 font-bangla">
+                      {summary.effective_land_decimals} {lang === 'bn' ? 'শতক' : 'Dec'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-bangla">{landSourceLabel}</div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200/80">
+                    <div className="text-[11px] font-semibold text-teal-800 flex items-center gap-1 font-bangla">
+                      <Recycle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'জৈব সার সাশ্রয়' : 'Fertilizer Savings'}</span>
+                    </div>
+                    <div className="text-base font-extrabold text-teal-900 mt-1 tabular-nums">
+                      {formatBDT(summary.nutrient_savings_bdt)}
+                    </div>
+                  </div>
+                </div>
+
+                {filteredCrops.length === 0 ? (
+                  <div className="p-6 text-center rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 font-bangla">
+                    {lang === 'bn'
+                      ? 'নির্বাচিত ফিল্টারে কোনো ফসল পাওয়া যায়নি। "সব ফসল" বা "সব মৌসুম" নির্বাচন করে দেখুন।'
+                      : 'No crops matched the selected filters. Try switching to "All Crops" or "All Seasons".'}
+                  </div>
+                ) : (
+                  <>
+                    {/* Visual Comparison Bar Chart */}
+                    <div className="p-5 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900 font-bangla flex items-center gap-2">
+                          <TrendingUp className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                          <span>
+                            {lang === 'bn'
+                              ? 'উপযোগিতা %, সমন্বিত খরচ বনাম সম্ভাব্য গড় আয় চার্ট'
+                              : 'Suitability %, Adjusted Cost vs. Expected Revenue Chart'}
+                          </span>
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 font-bangla">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 inline-block" />
+                            {lang === 'bn' ? 'সম্ভাব্য গড় আয় (৳)' : 'Est. Avg Revenue (৳)'}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block" />
+                            {lang === 'bn' ? 'সমন্বিত খরচ (৳)' : 'Adjusted Cost (৳)'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        {filteredCrops.map((crop) => {
+                          const revWidth = Math.max(8, Math.round(((crop.est_revenue_avg || 0) / maxRevenue) * 100));
+                          const costWidth = Math.max(6, Math.round(((crop.adjusted_cost || 0) / maxRevenue) * 100));
+                          return (
+                            <div key={`res-bar-${crop.crop_id}`} className="bg-white p-3.5 rounded-xl border border-slate-200/80 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2 font-bold text-slate-900 font-bangla">
+                                  <span>{lang === 'bn' ? `${crop.name_bn} (${crop.name})` : `${crop.name} (${crop.name_bn})`}</span>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                      crop.suitability_tier === 'HIGH'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : crop.suitability_tier === 'MEDIUM'
+                                        ? 'bg-teal-100 text-teal-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {crop.suitability_score}% {lang === 'bn' ? 'উপযোগী' : 'Match'}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                      crop.affordability_status === 'AFFORDABLE'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : crop.affordability_status === 'NEAR_BUDGET'
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    }`}
+                                  >
+                                    {crop.affordability_status === 'AFFORDABLE'
+                                      ? (lang === 'bn' ? 'বাজেটের মধ্যে' : 'Affordable')
+                                      : crop.affordability_status === 'NEAR_BUDGET'
+                                      ? (lang === 'bn' ? 'বাজেটের কাছাকাছি' : 'Near Budget')
+                                      : (lang === 'bn' ? 'বাজেটের বাইরে' : 'Over Budget')}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-bold text-emerald-700 tabular-nums font-bangla">
+                                  {lang === 'bn' ? 'নিট লাভ:' : 'Net Profit:'} {formatBDT(crop.est_profit_avg)} ({crop.roi_pct}% ROI)
+                                </div>
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-16 text-[10px] font-semibold text-slate-500 font-bangla shrink-0">
+                                    {lang === 'bn' ? 'সম্ভাব্য আয়' : 'Revenue'}
+                                  </span>
+                                  <div className="flex-1 bg-slate-100 rounded-full h-3 overflow-hidden">
+                                    <div
+                                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-600 rounded-full transition-all duration-300"
+                                      style={{ width: `${revWidth}%` }}
+                                    />
+                                  </div>
+                                  <span className="w-20 text-right text-[11px] font-bold text-slate-800 tabular-nums">
+                                    {formatBDT(crop.est_revenue_avg)}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <span className="w-16 text-[10px] font-semibold text-slate-500 font-bangla shrink-0">
+                                    {lang === 'bn' ? 'খরচ' : 'Cost'}
+                                  </span>
+                                  <div className="flex-1 bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                                    <div
+                                      className="h-full bg-amber-500 rounded-full transition-all duration-300"
+                                      style={{ width: `${costWidth}%` }}
+                                    />
+                                  </div>
+                                  <span className="w-20 text-right text-[11px] font-semibold text-slate-600 tabular-nums">
+                                    {formatBDT(crop.adjusted_cost)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Full Responsive Cultivation Chart Table */}
+                    <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <caption className="sr-only">
+                          {lang === 'bn'
+                            ? 'বাজেট, লক্ষ্য ও খামার সম্পদ অনুযায়ী চাষযোগ্য ফসলের পূর্ণাঙ্গ চার্ট'
+                            : 'Full cultivation table based on saved budget, goal, and resources'}
+                        </caption>
+                        <thead className="bg-emerald-900 text-white font-bangla">
+                          <tr>
+                            <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">
+                              {lang === 'bn' ? 'ফসল ও শ্রেণি' : 'Crop & Category'}
+                            </th>
+                            <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                              {lang === 'bn' ? 'মৌসুম ও সেচ' : 'Season & Water'}
+                            </th>
+                            <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                              {lang === 'bn' ? 'উপযোগিতা ও বাজেট' : 'Suitability & Budget'}
+                            </th>
+                            <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap">
+                              {lang === 'bn' ? 'উপযোগী জাত ও মেয়াদ' : 'Certified Varieties'}
+                            </th>
+                            <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap text-right">
+                              {lang === 'bn' ? 'আনুমানিক ও সমন্বিত খরচ' : 'Est. & Adjusted Cost'}
+                            </th>
+                            <th scope="col" className="py-3 px-3 font-bold whitespace-nowrap text-right">
+                              {lang === 'bn' ? 'আয়, নিট লাভ ও ROI' : 'Revenue, Profit & ROI'}
+                            </th>
+                            <th scope="col" className="py-3 px-4 font-bold min-w-[210px]">
+                              {lang === 'bn' ? 'মিলের কারণ (বাজেট ও সম্পদ)' : 'Match Reasons'}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {filteredCrops.map((crop) => (
+                            <tr key={`row-${crop.crop_id}`} className="hover:bg-slate-50/80 transition-colors align-top">
+                              <td className="py-3 px-4 font-bangla">
+                                <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                  <Sprout className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                                  <span>{crop.name_bn}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500">{crop.name} • {crop.category}</div>
+                              </td>
+                              <td className="py-3 px-3 font-bangla">
+                                <div className="font-semibold text-slate-800">{(crop.seasons || []).join(', ')}</div>
+                                <div className="text-[11px] text-slate-500">সেচ: {crop.water_need}</div>
+                              </td>
+                              <td className="py-3 px-3 font-bangla space-y-1">
+                                <div>
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                      crop.suitability_tier === 'HIGH'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : crop.suitability_tier === 'MEDIUM'
+                                        ? 'bg-teal-100 text-teal-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {crop.suitability_score}%
+                                  </span>
+                                </div>
+                                <div>
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      crop.affordability_status === 'AFFORDABLE'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : crop.affordability_status === 'NEAR_BUDGET'
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    }`}
+                                  >
+                                    {crop.affordability_status === 'AFFORDABLE'
+                                      ? (lang === 'bn' ? 'বাজেটের মধ্যে' : 'Affordable')
+                                      : crop.affordability_status === 'NEAR_BUDGET'
+                                      ? (lang === 'bn' ? 'বাজেটের কাছাকাছি' : 'Near Budget')
+                                      : (lang === 'bn' ? 'বাজেটের বাইরে' : 'Over Budget')}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 font-bangla">
+                                {(crop.varieties || []).slice(0, 2).map((v, i) => (
+                                  <div key={i} className="text-[11px] text-slate-700">
+                                    <span className="font-semibold">{v.name_bn || v.name}</span>{' '}
+                                    <span className="text-slate-400">({v.duration})</span>
+                                  </div>
+                                ))}
+                              </td>
+                              <td className="py-3 px-3 text-right tabular-nums font-bangla">
+                                <div className="font-bold text-slate-900">{formatBDT(crop.adjusted_cost)}</div>
+                                {crop.fertilizer_savings > 0 && (
+                                  <div className="text-[10px] text-emerald-700">
+                                    মূল {formatBDT(crop.est_cost)} (সাশ্রয় -{formatBDT(crop.fertilizer_savings)})
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right tabular-nums font-bangla">
+                                <div className="font-bold text-emerald-700">{formatBDT(crop.est_revenue_avg)}</div>
+                                <div className="text-[11px] font-semibold text-teal-700">
+                                  লাভ {formatBDT(crop.est_profit_avg)} • {crop.roi_pct}%
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-bangla">
+                                <ul className="space-y-1 text-[11px] text-slate-600">
+                                  {(crop.match_reasons || []).slice(0, 3).map((mr, i) => (
+                                    <li key={i} className="flex items-start gap-1">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                                      <span>{lang === 'bn' ? mr.bn : mr.en}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+
+                {/* Resource-Based Integrated & Waste-to-Value Chart/Cards */}
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 font-bangla flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'সংরক্ষিত খামার সম্পদ দিয়ে সমন্বিত চাষ ও বর্জ্য-থেকে-সম্পদ পরিকল্পনা'
+                          : 'Resource-Unlocked Integrated & Waste-to-Value Opportunities'}
+                      </span>
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {integratedOptions.map((opt) => (
+                      <div
+                        key={opt.id}
+                        className={`p-4 rounded-2xl border space-y-2 ${
+                          opt.unlocked
+                            ? 'bg-emerald-50/40 border-emerald-200/80'
+                            : 'bg-slate-50 border-slate-200/80'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 font-bangla">
+                            {lang === 'bn' ? opt.resource_used_bn : opt.resource_used_en}
+                          </span>
+                          <span className="text-[11px] font-bold text-teal-800 font-bangla">
+                            {lang === 'bn' ? opt.estimated_benefit_bn : opt.estimated_benefit_en}
+                          </span>
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-900 font-bangla">
+                          {lang === 'bn' ? opt.title_bn : opt.title_en}
+                        </h4>
+                        <p className="text-xs text-slate-600 leading-relaxed font-bangla">
+                          {lang === 'bn' ? opt.description_bn : opt.description_en}
+                        </p>
+                        <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/70 text-[11px] text-amber-900 flex items-start gap-1.5 font-bangla">
+                          <Info className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>{lang === 'bn' ? opt.safety_note_bn : opt.safety_note_en}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        );
+      })()}
     </div>
   );
 }

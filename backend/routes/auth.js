@@ -12,6 +12,7 @@ const { pool } = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { logAudit } = require('../utils/auditLogger');
+const { getLockedFields } = require('../utils/validation');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'agrowish_secret_key_jwt_2026';
 const JWT_EXPIRES_IN = '1d';
@@ -266,7 +267,8 @@ router.post('/login', authLimiter, async (req, res) => {
     // 1. Lookup user by email OR phone
     const [rows] = await pool.execute(
       `SELECT user_id, full_name, email, phone, password_hash, role,
-              ${pool ? 'status' : "'ACTIVE'"} AS status
+              ${pool ? 'status' : "'ACTIVE'"} AS status,
+              registered_with, blood_group, nationality
        FROM users
        WHERE LOWER(email) = ? OR phone = ? OR phone = ?
        LIMIT 1`,
@@ -318,6 +320,7 @@ router.post('/login', authLimiter, async (req, res) => {
     };
 
     const token = generateToken(payload);
+    const registeredWith = user.registered_with || (user.email ? 'email' : 'phone');
 
     return res.status(200).json({
       success: true,
@@ -474,8 +477,9 @@ router.get('/me', authenticateToken, async (req, res) => {
       `SELECT u.user_id, u.full_name, u.email, u.phone, u.registered_with, u.role,
               u.blood_group, u.nationality, u.created_at, u.updated_at AS user_updated_at,
               fp.profile_id, fp.district, fp.upazila, fp.land_size, fp.soil_type,
-              fp.water_availability, fp.season, fp.budget, fp.has_pond, fp.pond_size,
-              fp.existing_resources
+              fp.water_availability, fp.season, fp.budget, fp.farming_goal,
+              fp.risk_preference, fp.has_pond, fp.pond_size,
+              fp.existing_resources, fp.updated_at AS profile_updated_at
        FROM users u
        LEFT JOIN farmer_profiles fp ON u.user_id = fp.user_id
        WHERE u.user_id = ?
