@@ -96,7 +96,10 @@ export default function BanglaChatAssistant() {
     if (!query || sending) return;
 
     const token = localStorage.getItem('agrowish_token');
-    if (!token) return;
+    if (!token) {
+      setErrorMsg('অনুগ্রহ করে এআই কৃষি সহায়ক ব্যবহার করতে উপরে "লগইন / নিবন্ধন" বাটন থেকে প্রথমে লগইন করুন।');
+      return;
+    }
 
     setSending(true);
     setErrorMsg('');
@@ -236,6 +239,13 @@ export default function BanglaChatAssistant() {
             </div>
           </div>
         </div>
+
+        {!localStorage.getItem('agrowish_token') && (
+          <div className="mx-5 mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+            <span>এআই কৃষি সহায়কের পরামর্শ, খামারের তথ্য-ভিত্তিক উত্তর ও আলোচনার ইতিহাস সংরক্ষণের জন্য অনুগ্রহ করে প্রথমে লগইন করুন।</span>
+          </div>
+        )}
 
         {/* Message Log */}
         <div
