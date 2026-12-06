@@ -225,7 +225,12 @@ export default function App() {
 
               {user ? (
                 <div className="flex items-center gap-2 sm:gap-3">
-                  <div className="flex items-center gap-2 bg-slate-100 py-1.5 px-3 rounded-2xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('personalProfile')}
+                    title="আমার প্রোফাইল দেখুন"
+                    className="flex items-center gap-2 bg-slate-100 hover:bg-emerald-50 py-1.5 px-3 rounded-2xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer"
+                  >
                     <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs uppercase shadow-sm">
                       {displayName.charAt(0)}
                     </div>
